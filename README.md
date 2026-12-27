@@ -1,8 +1,26 @@
-# Kuda
+# ![Kuda — Self-hosted location history](docs/images/hero.webp)
 
-A self-hosted personal location history server, interactive web timeline, and battery-efficient Android companion app modeled after **Google Maps Timeline**.
+Kuda is a self-hosted alternative to **Google Maps Timeline**. Record your trips with the Android app, explore your routes and visits on the web, or import your history from Google Takeout.
 
 Kuda takes its name from the Russian adverb *куда*, meaning “where to?”
+
+[Set up the server](#quickstart-server) · [Build the Android app](#android-app)
+
+## Screenshots
+
+Follow a day in Paris, confirm a nearby place, and explore a heatmap of frequent stops. These screenshots use fictional trips and visits.
+
+<p align="center">
+  <img src="docs/images/android-timeline.webp" width="32%" alt="Android timeline showing a bike ride from the Eiffel Tower and a walk to the Louvre">
+  <img src="docs/images/android-visit.webp" width="32%" alt="Edit Visit sheet with nearby place suggestions around the Eiffel Tower">
+  <img src="docs/images/android-heatmap.webp" width="32%" alt="Dark-mode heatmap of sample stops across Paris">
+</p>
+
+On the web, numbered stops link the day's itinerary to the map. Solid orange lines show cycling and dashed mint lines show walking.
+
+![Web timeline with five stops along the Seine and a breakdown of travel times and distances](docs/images/web-timeline.webp)
+
+<sub>Maps by [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/). Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).</sub>
 
 ## Features
 
