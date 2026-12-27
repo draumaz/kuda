@@ -43,7 +43,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,7 +64,6 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
@@ -83,6 +81,7 @@ import xyz.draumaz.kuda.data.KudaSettings
 import xyz.draumaz.kuda.data.ThemeMode
 import xyz.draumaz.kuda.data.TrackingPreset
 import xyz.draumaz.kuda.tracking.SyncWorker
+import xyz.draumaz.kuda.ui.components.ConnectionField
 import xyz.draumaz.kuda.ui.components.ExpressiveShapes
 import xyz.draumaz.kuda.ui.components.FormatUtils
 import xyz.draumaz.kuda.ui.components.KineticModal
@@ -251,21 +250,15 @@ fun SettingsScreen(
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Server Connection", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
+                    ConnectionField(
                         value = serverUrl,
                         onValueChange = { serverUrl = it },
-                        label = { Text("Server URL") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    ConnectionField(
                         value = authToken,
                         onValueChange = { authToken = it },
-                        label = { Text("Bearer Token") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        shape = RoundedCornerShape(18.dp),
+                        token = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     connMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }

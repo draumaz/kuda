@@ -34,7 +34,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -52,13 +51,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.launch
 import xyz.draumaz.kuda.KudaApp
 import xyz.draumaz.kuda.data.KudaApiClient
 import xyz.draumaz.kuda.tracking.LocationEngineFactory
+import xyz.draumaz.kuda.ui.components.ConnectionField
 import xyz.draumaz.kuda.ui.components.ExpressiveShapes
 import xyz.draumaz.kuda.ui.components.ShapeBadge
 
@@ -189,23 +188,19 @@ fun OnboardingScreen(
                     ShapeBadge(Icons.Rounded.Storage, ExpressiveShapes.forKey("server"))
                     Text(if (trackingEnabled) "4. Connect Kuda Server" else "Connect Kuda Server", style = MaterialTheme.typography.titleMedium)
                 }
-                OutlinedTextField(
+                ConnectionField(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
-                    label = { Text("Server URL (e.g. http://192.168.1.10:8089)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
+                    placeholder = "http://192.168.1.10:8089",
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged { urlFocused = it.isFocused },
                 )
-                OutlinedTextField(
+                ConnectionField(
                     value = authToken,
                     onValueChange = { authToken = it },
-                    label = { Text("Auth Token (KUDA_AUTH_TOKEN)") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    shape = RoundedCornerShape(18.dp),
+                    token = true,
+                    placeholder = "KUDA_AUTH_TOKEN",
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged { tokenFocused = it.isFocused },
