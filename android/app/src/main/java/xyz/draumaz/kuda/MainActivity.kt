@@ -1,6 +1,7 @@
 package xyz.draumaz.kuda
 
 import android.os.Bundle
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +33,7 @@ import xyz.draumaz.kuda.ui.components.backEnter
 import xyz.draumaz.kuda.ui.components.backExit
 import xyz.draumaz.kuda.ui.components.kudaTabEnter
 import xyz.draumaz.kuda.ui.components.kudaTabExit
+import xyz.draumaz.kuda.ui.components.revealThroughLogo
 import xyz.draumaz.kuda.ui.explore.ExploreScreen
 import xyz.draumaz.kuda.ui.onboarding.OnboardingScreen
 import xyz.draumaz.kuda.ui.places.PlacesScreen
@@ -40,11 +43,17 @@ import xyz.draumaz.kuda.ui.timeline.TimelineScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         val app = application as KudaApp
+        var contentReady = false
+        splash.setKeepOnScreenCondition { !contentReady }
+        if (savedInstanceState == null) {
+            splash.setOnExitAnimationListener { it.remove() }
+            (window.decorView as ViewGroup).revealThroughLogo()
+        }
 
         setContent {
             val settingsOrNull by app.settingsStore.settingsFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -59,6 +68,7 @@ class MainActivity : ComponentActivity() {
             KudaTheme(darkTheme = dark, dynamicColor = settings?.dynamicColor ?: true) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (settings != null) {
+                        SideEffect { contentReady = true }
                         if (!settings.onboardingDone) {
                             OnboardingScreen(app = app, onComplete = { })
                         } else {

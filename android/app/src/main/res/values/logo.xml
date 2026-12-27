@@ -1,0 +1,9 @@
+<resources>
+    <color name="splash_background">#091311</color>
+    <color name="logo_arrival">#9AFFDF</color>
+    <color name="logo_departure">#FF997C</color>
+    <!-- Shared by the 108-unit launcher vector and its splash exit mask. -->
+    <string name="logo_route" translatable="false">M38,35V73 M38,56C53,56 54,44 58,41 M45,55C57,55 55,63 58,67</string>
+    <string name="logo_arrival" translatable="false">M64,35a7,7 0,1 0,14 0a7,7 0,1 0,-14 0</string>
+    <string name="logo_departure" translatable="false">M64,73a7,7 0,1 0,14 0a7,7 0,1 0,-14 0</string>
+</resources>
