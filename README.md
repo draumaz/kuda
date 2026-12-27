@@ -30,13 +30,33 @@ Kuda takes its name from the Russian adverb *куда*, meaning “where to?”
 
 ## Quickstart (Server)
 
-```bash
-cp .env.example .env
-# Edit .env and set KUDA_AUTH_TOKEN (e.g. `openssl rand -hex 32`)
-docker compose up -d --build
+Add `kuda` under `services:` in your existing `docker-compose.yml` and `kuda_data` under the top-level `volumes:` key. If those sections already exist, copy only the entries beneath them.
+
+```yaml
+services:
+  kuda:
+    build:
+      context: https://github.com/draumaz/kuda.git#main
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${KUDA_PORT:-8089}:8080"
+    environment:
+      KUDA_AUTH_TOKEN: "${KUDA_AUTH_TOKEN:?Set KUDA_AUTH_TOKEN in .env before starting}"
+      KUDA_PORT: "8080"
+      KUDA_DB_PATH: "/data/kuda.db"
+      KUDA_GOOGLE_PLACES_KEY: "${KUDA_GOOGLE_PLACES_KEY:-}"
+      KUDA_OSRM_URL: "${KUDA_OSRM_URL:-}"
+    volumes:
+      - kuda_data:/data
+
+volumes:
+  kuda_data:
 ```
 
-Open `http://<host>:<KUDA_PORT>` in a browser and paste your `KUDA_AUTH_TOKEN`.
+Generate a token with `openssl rand -hex 32` and add `KUDA_AUTH_TOKEN=<generated-token>` to your Compose project's `.env` file. If port `8089` is taken, set `KUDA_PORT` in the same file to a free host port. See [`.env.example`](.env.example) for optional place lookup and road-snapping settings.
+
+Run `docker compose up -d --build kuda` from your Compose directory to start just Kuda. Open `http://<host>:8089` (or your chosen port) and sign in with the token. Use the same URL and token in the Android app.
 
 ## Android App
 
