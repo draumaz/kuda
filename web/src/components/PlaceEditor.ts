@@ -39,7 +39,7 @@ function showStickyPrompt(
     <div class="modal-body">
       <p class="muted">Choose how Kuda should apply this location name.</p>
       <label class="check-row">
-        <input type="checkbox" data-sticky checked />
+        <input type="checkbox" data-sticky />
         <span>Always use <strong>"${escName}"</strong> for this location</span>
       </label>
       <label class="check-row">
@@ -173,6 +173,8 @@ export function renderPlaceEditor(
 
     const nameInput = modal.querySelector<HTMLInputElement>('[data-name]')!;
     const addrInput = modal.querySelector<HTMLInputElement>('[data-address]')!;
+    let nameTyped = false;
+    nameInput.addEventListener('input', () => { nameTyped = true; });
     let selectedPlaceId: number | undefined = item.place_id;
 
     const commitPatch = async (p: PendingRenamePayload, saveAsCustom: boolean, applyRetroactive: boolean) => {
@@ -218,6 +220,7 @@ export function renderPlaceEditor(
       if (!button) return;
       const c = candidates[Number(button.dataset.cand)];
       if (!c) return;
+      nameTyped = false;
       nameInput.value = c.name;
       addrInput.value = c.address ?? '';
       selectedPlaceId = c.place_id;
@@ -254,14 +257,16 @@ export function renderPlaceEditor(
       list.inert = true;
       status.textContent = 'Looking up nearby places…';
       try {
-        const refreshed = await api.refreshPlace(item.id);
+        const name = nameInput.value.trim();
+        const query = nameTyped && name && name !== (item.place_name ?? '').trim() ? name : undefined;
+        const refreshed = await api.refreshPlace(item.id, query);
         if (!overlay.isConnected) return;
-        if (nameInput.value === (item.place_name ?? '') && addrInput.value === (item.place_address ?? '')) {
+        if (!query && nameInput.value === (item.place_name ?? '') && addrInput.value === (item.place_address ?? '')) {
           nameInput.value = refreshed.place_name ?? '';
           addrInput.value = refreshed.place_address ?? '';
           selectedPlaceId = refreshed.place_id;
         }
-        item = refreshed;
+        if (!query) item = refreshed;
         candidates = refreshed.candidates ?? [];
         section.classList.add('revealed');
         showCandidates(true);

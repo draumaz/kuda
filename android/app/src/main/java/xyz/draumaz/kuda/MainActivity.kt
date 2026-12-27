@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
                     if (settings != null) {
                         SideEffect { contentReady = true }
                         if (!settings.onboardingDone) {
-                            OnboardingScreen(app = app, onComplete = { })
+                            OnboardingScreen(app = app, trackingEnabled = settings.trackingEnabled, onComplete = { })
                         } else {
                             KudaMainShell(app = app, settings = settings, darkTheme = dark)
                         }

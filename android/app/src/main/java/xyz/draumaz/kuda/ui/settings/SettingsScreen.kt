@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Favorite
@@ -187,7 +188,7 @@ fun SettingsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("Background Tracking", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "${diag.state.label} · ${diag.lastActivity}",
+                                if (settings.trackingEnabled) "${diag.state.label} · ${diag.lastActivity}" else "Off · View and edit only",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -202,15 +203,17 @@ fun SettingsScreen(
                             },
                         )
                     }
-                    if (diag.engineName.isNotBlank()) {
-                        Text("Engine: ${diag.engineName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (settings.trackingEnabled) {
+                        if (diag.engineName.isNotBlank()) {
+                            Text("Engine: ${diag.engineName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        val lastFixLabel = if (diag.lastFixTimeMs > 0L) {
+                            "Last fix: ${FormatUtils.formatTime(diag.lastFixTimeMs)} (±${diag.lastFixAccuracyM.toInt()}m)"
+                        } else {
+                            "Last fix: Waiting for movement"
+                        }
+                        Text(lastFixLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    val lastFixLabel = if (diag.lastFixTimeMs > 0L) {
-                        "Last fix: ${FormatUtils.formatTime(diag.lastFixTimeMs)} (±${diag.lastFixAccuracyM.toInt()}m)"
-                    } else {
-                        "Last fix: Waiting for movement"
-                    }
-                    Text(lastFixLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         "Queue: ${diag.pendingQueueCount} pending · ${diag.lastSyncStatus}",
                         style = MaterialTheme.typography.bodySmall,
@@ -225,7 +228,7 @@ fun SettingsScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Sync Now")
                         }
-                        FilledTonalButton(onClick = {
+                        FilledTonalButton(enabled = settings.trackingEnabled, onClick = {
                             app.tracker.forceSingleFix { ok ->
                                 Toast.makeText(context, if (ok) "Fix queued" else "No fix yet", Toast.LENGTH_SHORT).show()
                             }
@@ -286,11 +289,13 @@ fun SettingsScreen(
         item {
             SectionTitle("Tracking Efficiency")
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                TrackingPreset.entries.forEachIndexed { idx, p ->
+                val modes = listOf(null) + TrackingPreset.entries
+                val selected = settings.preset.takeIf { settings.trackingEnabled }
+                modes.forEachIndexed { idx, p ->
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .groupRowClip(idx == 0, idx == TrackingPreset.entries.lastIndex)
+                            .groupRowClip(idx == 0, idx == modes.lastIndex)
                             .clickable {
                                 scope.launch {
                                     app.settingsStore.setPreset(p)
@@ -300,13 +305,13 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = settings.preset == p, onClick = null)
+                            RadioButton(selected = selected == p, onClick = null)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(p.label, style = MaterialTheme.typography.titleSmall)
-                                Text(p.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(p?.label ?: "Off", style = MaterialTheme.typography.titleSmall)
+                                Text(p?.subtitle ?: "View and edit trips without recording this device’s location.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Icon(Icons.Rounded.BatterySaver, null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(if (p == null) Icons.Rounded.LocationOff else Icons.Rounded.BatterySaver, null, tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }

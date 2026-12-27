@@ -4,6 +4,7 @@ import xyz.draumaz.kuda.data.DayTimeline
 import xyz.draumaz.kuda.data.TimelineItem
 
 private const val MAX_GAP_MS = 15 * 60 * 1000L
+private const val CONFIRMED_GAP_MS = 60 * 60 * 1000L
 
 private fun TimelineItem.samePlace(other: TimelineItem): Boolean =
     (placeId != null && placeId > 0 && placeId == other.placeId) ||
@@ -22,11 +23,13 @@ internal fun DayTimeline.collapseVisits(): DayTimeline {
             continue
         }
         val start = index - 1
-        var end = first.endMs
+        var latest = first
         while (index < items.size) {
             val next = items[index]
-            if (next.kind != "visit" || next.startMs - end > MAX_GAP_MS || !first.samePlace(next)) break
-            end = maxOf(end, next.endMs)
+            if (next.kind != "visit" || !first.samePlace(next)) break
+            val maxGap = if (latest.userConfirmed && next.userConfirmed) CONFIRMED_GAP_MS else MAX_GAP_MS
+            if (next.startMs - latest.endMs > maxGap) break
+            if (next.endMs > latest.endMs) latest = next
             index++
         }
         if (index == start + 1) {
@@ -34,7 +37,7 @@ internal fun DayTimeline.collapseVisits(): DayTimeline {
         } else {
             val parts = items.subList(start, index).toList()
             val place = parts.firstOrNull { it.userConfirmed } ?: first
-            rows.add(place.copy(startMs = first.startMs, endMs = end, visitParts = parts))
+            rows.add(place.copy(startMs = first.startMs, endMs = latest.endMs, visitParts = parts))
         }
     }
     return copy(items = rows, summary = summary.copy(visitCount = rows.count { it.kind == "visit" }))

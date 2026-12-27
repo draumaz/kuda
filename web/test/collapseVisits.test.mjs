@@ -27,3 +27,15 @@ test('movement, uncertain identity and long gaps break groups', () => {
     assert.equal(collapse(home, { ...next, ...change }).items.length, 2);
   }
 });
+
+test('confirmed overnight stay spans a 54-minute gap, but not a trip or a gap over an hour', () => {
+  const evening = { ...home, user_confirmed: true };
+  const overnight = { ...next, start_ms: 216 * min, end_ms: 583 * min };
+  const day = collapse(evening, overnight);
+  assert.equal(day.summary.visit_count, 1);
+  assert.deepEqual(day.items[0].visitParts, [evening, overnight]);
+  assert.equal(day.items[0].end_ms, overnight.end_ms);
+  assert.equal(collapse(evening, { ...overnight, start_ms: 223 * min }).items.length, 2);
+  assert.equal(collapse(evening, { ...overnight, place_address: 'B' }).items.length, 2);
+  assert.equal(collapse(evening, { kind: 'move' }, overnight).items.length, 3);
+});

@@ -84,7 +84,9 @@ cd android
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
 ```
 
-In the app onboarding (or Settings), enter your server URL (e.g. `http://192.168.1.10:8089`) and `KUDA_AUTH_TOKEN`, then grant foreground location, background location ("Allow all the time"), and physical activity permissions.
+During setup or in Settings, enter your server URL (e.g. `http://192.168.1.10:8089`) and `KUDA_AUTH_TOKEN`. To record trips, grant precise location, background location ("Allow all the time"), and physical activity permissions.
+
+To view and edit your timeline on a tablet without recording its location, turn off **Background Tracking** during setup or choose **Settings → Tracking Efficiency → Off**. This applies only to that device. No location or activity permissions are needed.
 
 ## License
 

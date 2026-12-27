@@ -19,6 +19,18 @@ class CollapsedVisitsTest {
         assertEquals(listOf(first, next), row.visitParts)
     }
 
+    @Test fun groupsConfirmedOvernightStayAcross54MinuteGap() {
+        val evening = first.copy(userConfirmed = true)
+        val overnight = next.copy(startMs = 216 * minute, endMs = 583 * minute)
+        fun rows(vararg items: TimelineItem) = DayTimeline("test", items.toList()).collapseVisits().items
+        val row = rows(evening, overnight).single()
+        assertEquals(listOf(evening, overnight), row.visitParts)
+        assertEquals(overnight.endMs, row.endMs)
+        assertEquals(2, rows(evening, overnight.copy(startMs = 223 * minute)).size)
+        assertEquals(2, rows(evening, overnight.copy(placeAddress = "B")).size)
+        assertEquals(3, rows(evening, first.copy(id = 3, kind = "move"), overnight).size)
+    }
+
     @Test fun respectsTripsGapsAndDifferentAddresses() {
         for (other in listOf(next.copy(startMs = 178 * minute), next.copy(placeAddress = "B"))) {
             assertEquals(2, DayTimeline("test", listOf(first, other)).collapseVisits().items.size)

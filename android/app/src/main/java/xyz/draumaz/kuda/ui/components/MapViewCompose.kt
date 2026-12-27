@@ -34,6 +34,7 @@ import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
@@ -111,8 +112,13 @@ private class ManagedMapViewState(val mapView: MapView) {
 @Composable
 private fun rememberManagedMapView(): ManagedMapViewState {
     val context = LocalContext.current
-    remember { MapLibre.getInstance(context) }
-    return remember { ManagedMapViewState(MapView(context).apply { onCreate(null) }) }
+    return remember(context) {
+        MapLibre.getInstance(context)
+        // Keep both maps in Compose's drawing order during predictive back.
+        // Separate SurfaceViews can punch through the outgoing screen.
+        val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true)
+        ManagedMapViewState(MapView(context, options).apply { onCreate(null) })
+    }
 }
 
 private data class BoundsResult(

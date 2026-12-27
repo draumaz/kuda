@@ -1,6 +1,7 @@
 import type { DayTimelineResponse, TimelineItem } from './api';
 
 const MAX_GAP_MS = 15 * 60 * 1000;
+const CONFIRMED_GAP_MS = 60 * 60 * 1000;
 
 function samePlace(a: TimelineItem, b: TimelineItem): boolean {
   if (a.place_id && a.place_id > 0 && a.place_id === b.place_id) return true;
@@ -22,11 +23,13 @@ export function collapseVisits(day: DayTimelineResponse): DayTimelineResponse {
       continue;
     }
     const start = index - 1;
-    let end = first.end_ms;
+    let latest = first;
     while (index < items.length) {
       const next = items[index];
-      if (next.kind !== 'visit' || next.start_ms - end > MAX_GAP_MS || !samePlace(first, next)) break;
-      end = Math.max(end, next.end_ms);
+      if (next.kind !== 'visit' || !samePlace(first, next)) break;
+      const maxGap = latest.user_confirmed && next.user_confirmed ? CONFIRMED_GAP_MS : MAX_GAP_MS;
+      if (next.start_ms - latest.end_ms > maxGap) break;
+      if (next.end_ms > latest.end_ms) latest = next;
       index++;
     }
     if (index === start + 1) {
@@ -34,7 +37,7 @@ export function collapseVisits(day: DayTimelineResponse): DayTimelineResponse {
     } else {
       const parts = items.slice(start, index);
       const place = parts.find(it => it.user_confirmed) ?? first;
-      rows.push({ ...place, start_ms: first.start_ms, end_ms: end, visitParts: parts });
+      rows.push({ ...place, start_ms: first.start_ms, end_ms: latest.end_ms, visitParts: parts });
     }
   }
   const visit_count = rows.filter(it => it.kind === 'visit').length;

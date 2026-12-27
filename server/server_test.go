@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,10 @@ func TestSegmentationAndUserConfirmedPreservation(t *testing.T) {
 func TestPlaceEnricherWithMockOSM(t *testing.T) {
 	st := openTestStore(t)
 	overpassSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.FormValue("data"), "around:250,") {
+			_, _ = w.Write([]byte(`{"elements":[{"id":3,"lat":37.7961,"lon":-122.4194,"tags":{"name":"News","shop":"newsagent"}}]}`))
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"elements": []map[string]any{
 				{
@@ -164,6 +169,26 @@ func TestPlaceEnricherWithMockOSM(t *testing.T) {
 	it, _ := st.GetTimelineItem(visitIDs[0])
 	if it.PlaceName != "Ritual Coffee" || len(it.Candidates) != 2 {
 		t.Fatalf("unexpected enriched visit: %+v", it)
+	}
+
+	// A wider search should rank exact and partial matches first without
+	// silently saving a new place when the editor is dismissed.
+	srv := &Server{store: st, enricher: enricher}
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"place_name":"  nEwS "}`))
+	req.SetPathValue("id", strconv.FormatInt(it.ID, 10))
+	rec := httptest.NewRecorder()
+	srv.handleRefreshPlace(rec, req)
+	var preview TimelineItem
+	if err := json.Unmarshal(rec.Body.Bytes(), &preview); err != nil || rec.Code != 200 {
+		t.Fatalf("lookup failed: %d %s", rec.Code, rec.Body)
+	}
+	if len(preview.Candidates) != 3 || preview.Candidates[0].Name != "News" ||
+		preview.Candidates[0].PlaceID == nil || preview.Candidates[1].Name != "Corner News" {
+		t.Fatalf("unexpected suggestions: %+v", preview.Candidates)
+	}
+	saved, err := st.GetTimelineItem(it.ID)
+	if err != nil || saved.PlaceName != it.PlaceName || saved.Candidates[0].Name != it.Candidates[0].Name {
+		t.Fatalf("lookup modified the visit: %+v (%v)", saved, err)
 	}
 }
 

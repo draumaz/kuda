@@ -87,8 +87,20 @@ class KudaApiClient(
     suspend fun updateTimelineItem(id: Long, patch: JSONObject): Result<TimelineItem> =
         request("PATCH", "/v1/timeline/items/$id", patch.toString()).mapCatching { parseTimelineItem(JSONObject(it)) }
 
-    suspend fun refreshVisitPlace(id: Long): Result<TimelineItem> =
-        request("POST", "/v1/timeline/items/$id/refresh-place", "{}").mapCatching { parseTimelineItem(JSONObject(it)) }
+    suspend fun refreshVisitPlace(id: Long, query: String? = null): Result<TimelineItem> {
+        val body = JSONObject().put("place_name", query)
+        return request("POST", "/v1/timeline/items/$id/refresh-place", body.toString()).mapCatching {
+            val item = parseTimelineItem(JSONObject(it))
+            // Older servers ignore the name. Rank before the editor takes its first four results.
+            if (query == null) item else item.copy(candidates = item.candidates.sortedBy { candidate ->
+                when {
+                    candidate.name.equals(query, ignoreCase = true) -> 0
+                    candidate.name.contains(query, ignoreCase = true) -> 1
+                    else -> 2
+                }
+            })
+        }
+    }
 
     suspend fun deleteTimelineItem(id: Long): Result<Unit> =
         request("DELETE", "/v1/timeline/items/$id", null).map { }

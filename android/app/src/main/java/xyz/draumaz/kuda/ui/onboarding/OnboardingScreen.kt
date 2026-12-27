@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +65,7 @@ import xyz.draumaz.kuda.ui.components.ShapeBadge
 @Composable
 fun OnboardingScreen(
     app: KudaApp,
+    trackingEnabled: Boolean,
     onComplete: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -122,40 +124,57 @@ fun OnboardingScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        PermissionCard(
-            icon = Icons.Rounded.MyLocation,
-            title = "1. Precise Location",
-            subtitle = "Required to capture visits and routes.",
-            granted = hasFine,
-            buttonLabel = "Grant",
-            onClick = {
-                val perms = mutableListOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Background Tracking", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Turn off to view and edit trips without recording this device’s location.",
+                    style = MaterialTheme.typography.bodySmall,
                 )
-                if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
-                fineLauncher.launch(perms.toTypedArray())
-            },
-        )
+            }
+            Switch(
+                checked = trackingEnabled,
+                onCheckedChange = { enabled ->
+                    scope.launch { app.settingsStore.setTrackingEnabled(enabled) }
+                },
+            )
+        }
+        if (trackingEnabled) {
+            PermissionCard(
+                icon = Icons.Rounded.MyLocation,
+                title = "1. Precise Location",
+                subtitle = "Required to capture visits and routes.",
+                granted = hasFine,
+                buttonLabel = "Grant",
+                onClick = {
+                    val perms = mutableListOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    )
+                    if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                    fineLauncher.launch(perms.toTypedArray())
+                },
+            )
 
-        PermissionCard(
-            icon = Icons.Rounded.LocationOn,
-            title = "2. Background Location",
-            subtitle = "Choose \"Allow all the time\" so Kuda wakes on geofence exits with zero foreground service.",
-            granted = hasBg,
-            enabled = hasFine,
-            buttonLabel = "Allow All",
-            onClick = { bgLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) },
-        )
+            PermissionCard(
+                icon = Icons.Rounded.LocationOn,
+                title = "2. Background Location",
+                subtitle = "Choose \"Allow all the time\" so Kuda wakes on geofence exits with zero foreground service.",
+                granted = hasBg,
+                enabled = hasFine,
+                buttonLabel = "Allow All",
+                onClick = { bgLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) },
+            )
 
-        PermissionCard(
-            icon = Icons.Rounded.DirectionsWalk,
-            title = "3. Physical Activity",
-            subtitle = "Detects driving vs. walking vs. still using the low-power sensor hub.",
-            granted = hasAct,
-            buttonLabel = "Grant",
-            onClick = { actLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION) },
-        )
+            PermissionCard(
+                icon = Icons.Rounded.DirectionsWalk,
+                title = "3. Physical Activity",
+                subtitle = "Detects driving vs. walking vs. still using the low-power sensor hub.",
+                granted = hasAct,
+                buttonLabel = "Grant",
+                onClick = { actLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION) },
+            )
+        }
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -168,7 +187,7 @@ fun OnboardingScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ShapeBadge(Icons.Rounded.Storage, ExpressiveShapes.forKey("server"))
-                    Text("4. Connect Kuda Server", style = MaterialTheme.typography.titleMedium)
+                    Text(if (trackingEnabled) "4. Connect Kuda Server" else "Connect Kuda Server", style = MaterialTheme.typography.titleMedium)
                 }
                 OutlinedTextField(
                     value = serverUrl,

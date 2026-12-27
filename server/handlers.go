@@ -311,6 +311,27 @@ func (s *Server) handleRefreshPlace(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	var body struct {
+		Name string `json:"place_name"`
+	}
+	if err := s.decodeBody(r, 8192, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, r, http.StatusBadRequest, ErrorResponse{Error: "invalid lookup request"})
+		return
+	}
+	if name := strings.TrimSpace(body.Name); name != "" && s.enricher != nil {
+		it, err := s.store.GetTimelineItem(id)
+		if err != nil || it.Kind != "visit" {
+			writeJSON(w, r, http.StatusNotFound, ErrorResponse{Error: "visit not found"})
+			return
+		}
+		it.Candidates, err = s.enricher.lookupByName(ctx, it, name)
+		if err != nil {
+			writeJSON(w, r, http.StatusBadGateway, ErrorResponse{Error: "place lookup failed"})
+			return
+		}
+		writeJSON(w, r, http.StatusOK, it)
+		return
+	}
 	if s.enricher != nil {
 		if err := s.enricher.EnrichVisit(ctx, id, true); err != nil {
 			writeJSON(w, r, http.StatusInternalServerError, ErrorResponse{Error: err.Error()})

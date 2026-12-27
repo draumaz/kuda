@@ -371,9 +371,9 @@ function renderSidebar(): void {
           <small>${day?.raw_point_count ? `${day.raw_point_count} raw points recorded.` : 'Sync your Android phone or import Google Timeline JSON.'}</small>
         </div>
       ` : items.map((it) => {
+        const timeSummary = escapeHtml(`${formatTime(it.start_ms)} – ${formatTime(it.end_ms)} · ${formatDuration(it.end_ms - it.start_ms)}`);
         if (it.kind === 'visit') {
           const title = it.place_name || 'Resolving place…';
-          const dwell = formatDuration(it.end_ms - it.start_ms);
           return `
             <div class="visit-card ${state.selectedItemId === it.id ? 'selected' : ''}" data-item="${it.id}">
               <span class="badge-circle ${it.user_confirmed ? 'custom' : ''}">
@@ -385,7 +385,7 @@ function renderSidebar(): void {
                   ${it.user_confirmed ? '<span class="ms" style="font-size:15px;color:var(--primary)" title="Confirmed">verified</span>' : ''}
                 </div>
                 <div class="visit-addr">${escapeHtml(it.place_address || `${it.lat.toFixed(4)}, ${it.lon.toFixed(4)}`)}</div>
-                <div class="visit-time">${escapeHtml(formatTime(it.start_ms))} – ${escapeHtml(formatTime(it.end_ms))} · ${escapeHtml(dwell)}</div>
+                <div class="visit-time">${timeSummary}</div>
               </div>
             </div>
           `;
@@ -396,7 +396,8 @@ function renderSidebar(): void {
             <span class="move-bar"></span>
             <span class="ms">${meta.icon}</span>
             <span class="move-info">
-              <strong>${meta.label}</strong> · ${escapeHtml(formatDistance(it.distance_m, state.units))} · ${escapeHtml(formatDuration(it.end_ms - it.start_ms))}
+              <strong>${meta.label}</strong> · ${escapeHtml(formatDistance(it.distance_m, state.units))}<br>
+              ${timeSummary}
             </span>
           </div>
         `;

@@ -220,8 +220,11 @@ export const api = {
     }),
   deleteItem: (id: number) =>
     apiFetch<{ status: string }>(`/v1/timeline/items/${id}`, { method: 'DELETE' }),
-  refreshPlace: (id: number) =>
-    apiFetch<TimelineItem>(`/v1/timeline/items/${id}/refresh-place`, { method: 'POST' }),
+  refreshPlace: (id: number, name?: string) =>
+    apiFetch<TimelineItem>(`/v1/timeline/items/${id}/refresh-place`, {
+      method: 'POST',
+      body: name ? JSON.stringify({ place_name: name }) : undefined,
+    }),
   listPlaces: (q = '', custom = false) =>
     apiFetch<{ places: Place[] }>(
       `/v1/places?q=${encodeURIComponent(q)}&custom=${custom ? '1' : '0'}`,

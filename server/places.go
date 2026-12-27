@@ -17,13 +17,13 @@ import (
 )
 
 type PlaceEnricher struct {
-	store       *Store
-	httpClient  *http.Client
-	overpassURL string
+	store        *Store
+	httpClient   *http.Client
+	overpassURL  string
 	nominatimURL string
-	queue       chan int64
-	mu          sync.Mutex
-	lastOsmReq  time.Time
+	queue        chan int64
+	mu           sync.Mutex
+	lastOsmReq   time.Time
 }
 
 func NewPlaceEnricher(store *Store) *PlaceEnricher {
@@ -136,7 +136,7 @@ func (e *PlaceEnricher) EnrichVisit(ctx context.Context, itemID int64, force boo
 
 	// 2. Optional Google Places API (New).
 	if strings.TrimSpace(settings.GooglePlacesAPIKey) != "" {
-		gCands, gErr := e.queryGooglePlaces(ctx, settings.GooglePlacesAPIKey, it.Lat, it.Lon, dwellMin)
+		gCands, gErr := e.queryGooglePlaces(ctx, settings.GooglePlacesAPIKey, it.Lat, it.Lon, dwellMin, 75, 5)
 		if gErr == nil && len(gCands) > 0 {
 			candidates = gCands
 		} else if gErr != nil {
@@ -147,7 +147,7 @@ func (e *PlaceEnricher) EnrichVisit(ctx context.Context, itemID int64, force boo
 	// 3. Zero-key OpenStreetMap Overpass + Nominatim.
 	if len(candidates) == 0 {
 		e.waitRateLimit(ctx)
-		osmCands, oErr := e.queryOverpass(ctx, it.Lat, it.Lon, dwellMin)
+		osmCands, oErr := e.queryOverpass(ctx, it.Lat, it.Lon, dwellMin, 80, 25)
 		if oErr != nil {
 			log.Printf("overpass error for visit %d: %v", itemID, oErr)
 		} else {
@@ -202,18 +202,7 @@ func (e *PlaceEnricher) EnrichVisit(ctx context.Context, itemID int64, force boo
 	_, _ = e.store.db.Exec(`DELETE FROM place_candidates WHERE timeline_item_id = ?`, itemID)
 	var winner *Place
 	for i, c := range candidates {
-		saved, sErr := e.store.UpsertPlace(Place{
-			Provider:   c.Provider,
-			ExternalID: fmt.Sprintf("%s:%.5f,%.5f:%s", c.Provider, c.Lat, c.Lon, c.Name),
-			Name:       c.Name,
-			Category:   c.Category,
-			Address:    c.Address,
-			City:       c.City,
-			Country:    c.Country,
-			Lat:        c.Lat,
-			Lon:        c.Lon,
-			RadiusM:    60,
-		})
+		saved, sErr := e.cacheCandidate(c)
 		var pid *int64
 		if sErr == nil && saved != nil {
 			id := saved.ID
@@ -254,8 +243,87 @@ func (e *PlaceEnricher) waitRateLimit(ctx context.Context) {
 	e.lastOsmReq = time.Now()
 }
 
-func (e *PlaceEnricher) queryOverpass(ctx context.Context, lat, lon, dwellMin float64) ([]PlaceCandidate, error) {
-	query := fmt.Sprintf(`[out:json][timeout:10];nwr(around:80,%.6f,%.6f)["name"];out center 25;`, lat, lon)
+func (e *PlaceEnricher) cacheCandidate(c PlaceCandidate) (*Place, error) {
+	return e.store.UpsertPlace(Place{
+		Provider:   c.Provider,
+		ExternalID: fmt.Sprintf("%s:%.5f,%.5f:%s", c.Provider, c.Lat, c.Lon, c.Name),
+		Name:       c.Name,
+		Category:   c.Category,
+		Address:    c.Address,
+		City:       c.City,
+		Country:    c.Country,
+		Lat:        c.Lat,
+		Lon:        c.Lon,
+		RadiusM:    60,
+	})
+}
+
+// A typed name is a preview. Keep it on the user's server and never change
+// the saved visit until the user confirms their selection.
+func (e *PlaceEnricher) lookupByName(ctx context.Context, it *TimelineItem, name string) ([]PlaceCandidate, error) {
+	const radius = 250
+	settings, err := e.store.GetSettings()
+	if err != nil {
+		return nil, err
+	}
+	dwell := float64(it.EndMs-it.StartMs) / 60000
+	var nearby []PlaceCandidate
+	if key := strings.TrimSpace(settings.GooglePlacesAPIKey); key != "" {
+		nearby, err = e.queryGooglePlaces(ctx, key, it.Lat, it.Lon, dwell, radius, 20)
+	}
+	if len(nearby) == 0 {
+		e.waitRateLimit(ctx)
+		nearby, err = e.queryOverpass(ctx, it.Lat, it.Lon, dwell, radius, 500)
+	}
+	query := strings.ToLower(name)
+	rank := func(c PlaceCandidate) int {
+		n := strings.ToLower(strings.TrimSpace(c.Name))
+		switch {
+		case n == query:
+			return 0
+		case strings.Contains(n, query):
+			return 1
+		default:
+			return 2
+		}
+	}
+	// Keep existing place IDs and reverse-geocoded addresses when possible.
+	all := append(it.Candidates, nearby...)
+	sort.SliceStable(all, func(i, j int) bool {
+		a, b := rank(all[i]), rank(all[j])
+		if a != b {
+			return a < b
+		}
+		return all[i].Score > all[j].Score
+	})
+	seen := make(map[string]bool)
+	var results []PlaceCandidate
+	for _, c := range all {
+		key := strings.ToLower(c.Name)
+		if seen[key] || (c.DistanceM > 80 && rank(c) == 2) {
+			continue
+		}
+		seen[key] = true
+		if c.PlaceID == nil {
+			saved, saveErr := e.cacheCandidate(c)
+			if saveErr != nil {
+				return nil, saveErr
+			}
+			c.PlaceID = &saved.ID
+		}
+		results = append(results, c)
+		if len(results) == 5 {
+			break
+		}
+	}
+	if len(results) == 0 {
+		return nil, err
+	}
+	return results, nil
+}
+
+func (e *PlaceEnricher) queryOverpass(ctx context.Context, lat, lon, dwellMin float64, radius, limit int) ([]PlaceCandidate, error) {
+	query := fmt.Sprintf(`[out:json][timeout:10];nwr(around:%d,%.6f,%.6f)["name"];out center %d;`, radius, lat, lon, limit)
 	form := url.Values{}
 	form.Set("data", query)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.overpassURL, strings.NewReader(form.Encode()))
@@ -275,9 +343,9 @@ func (e *PlaceEnricher) queryOverpass(ctx context.Context, lat, lon, dwellMin fl
 	}
 	var payload struct {
 		Elements []struct {
-			ID     int64             `json:"id"`
-			Lat    float64           `json:"lat"`
-			Lon    float64           `json:"lon"`
+			ID     int64   `json:"id"`
+			Lat    float64 `json:"lat"`
+			Lon    float64 `json:"lon"`
 			Center *struct {
 				Lat float64 `json:"lat"`
 				Lon float64 `json:"lon"`
@@ -446,13 +514,13 @@ func (e *PlaceEnricher) queryNominatim(ctx context.Context, lat, lon float64) (a
 	return address, city, country, name, nil
 }
 
-func (e *PlaceEnricher) queryGooglePlaces(ctx context.Context, apiKey string, lat, lon, dwellMin float64) ([]PlaceCandidate, error) {
+func (e *PlaceEnricher) queryGooglePlaces(ctx context.Context, apiKey string, lat, lon, dwellMin float64, radius, limit int) ([]PlaceCandidate, error) {
 	body := map[string]any{
-		"maxResultCount": 5,
+		"maxResultCount": limit,
 		"locationRestriction": map[string]any{
 			"circle": map[string]any{
 				"center": map[string]float64{"latitude": lat, "longitude": lon},
-				"radius": 75.0,
+				"radius": radius,
 			},
 		},
 	}

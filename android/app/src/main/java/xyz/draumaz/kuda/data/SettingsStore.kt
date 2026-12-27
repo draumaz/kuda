@@ -74,8 +74,12 @@ class SettingsStore(private val context: Context) {
         context.settingsStore.edit { it[keyWifiOnly] = enabled }
     }
 
-    suspend fun setPreset(preset: TrackingPreset) {
-        context.settingsStore.edit { it[keyPreset] = preset.name }
+    // Off preserves the last active preset for the Background Tracking switch.
+    suspend fun setPreset(preset: TrackingPreset?) {
+        context.settingsStore.edit {
+            it[keyTrackingEnabled] = preset != null
+            if (preset != null) it[keyPreset] = preset.name
+        }
     }
 
     suspend fun setEngineMode(engine: EngineMode) {

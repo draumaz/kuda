@@ -475,11 +475,15 @@ fun TimelineScreen(
                     fetchDay(selectedDate)
                 }
             },
-            onRefreshPoi = {
+            onRefreshPoi = { query ->
                 val api = KudaApiClient(settings.serverUrl, settings.authToken)
-                api.refreshVisitPlace(item.id).onSuccess {
-                    editingItem = it
-                    scope.launch { fetchDay(selectedDate) }
+                api.refreshVisitPlace(item.id, query).onSuccess {
+                    if (query == null) {
+                        editingItem = it
+                        scope.launch { fetchDay(selectedDate) }
+                    } else {
+                        editingItem = item.copy(candidates = it.candidates)
+                    }
                 }
             },
             onDelete = {
@@ -560,7 +564,7 @@ private fun VisitCard(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "${FormatUtils.formatTime(item.startMs)} – ${FormatUtils.formatTime(item.endMs)} · ${FormatUtils.formatDuration(item.endMs - item.startMs)}",
+                    item.timeSummary(),
                     style = MaterialTheme.typography.labelMedium,
                     color = cs.primary,
                 )
@@ -568,6 +572,9 @@ private fun VisitCard(
         }
     }
 }
+
+private fun TimelineItem.timeSummary(): String =
+    "${FormatUtils.formatTime(startMs)} – ${FormatUtils.formatTime(endMs)} · ${FormatUtils.formatDuration(endMs - startMs)}"
 
 @Composable
 private fun MoveConnectorRow(
@@ -594,11 +601,18 @@ private fun MoveConnectorRow(
                 .background(color),
         )
         Icon(ModeColors.icon(item.activityMode), null, Modifier.size(18.dp), tint = color)
-        Text(
-            "${ModeColors.label(item.activityMode)} · ${FormatUtils.formatDistance(item.distanceM, imperial)} · ${FormatUtils.formatDuration(item.endMs - item.startMs)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "${ModeColors.label(item.activityMode)} · ${FormatUtils.formatDistance(item.distanceM, imperial)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                item.timeSummary(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -608,7 +622,7 @@ private fun VisitDetailSheet(
     settings: KudaSettings,
     onDismiss: () -> Unit,
     onSave: (JSONObject) -> Unit,
-    onRefreshPoi: suspend () -> Result<TimelineItem>,
+    onRefreshPoi: suspend (String?) -> Result<TimelineItem>,
     onDelete: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -631,6 +645,7 @@ private fun VisitDetailSheet(
                 var lookupFailed by remember(item.id) { mutableStateOf(false) }
                 var lookupVersion by remember(item.id) { mutableIntStateOf(0) }
                 var editedName by remember(item.id) { mutableStateOf<String?>(null) }
+                var nameTyped by remember(item.id) { mutableStateOf(false) }
                 var editedAddress by remember(item.id) { mutableStateOf<String?>(null) }
                 val name = editedName ?: item.placeName
                 val address = editedAddress ?: item.placeAddress
@@ -653,7 +668,7 @@ private fun VisitDetailSheet(
                     )
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { editedName = it },
+                        onValueChange = { editedName = it; nameTyped = true },
                         label = { Text("Place name") },
                         singleLine = true,
                         shape = RoundedCornerShape(18.dp),
@@ -716,9 +731,12 @@ private fun VisitDetailSheet(
                                 if (!lookingUp) {
                                     lookingUp = true
                                     lookupFailed = false
+                                    val query = name.trim().takeIf {
+                                        nameTyped && it.isNotEmpty() && it != item.placeName.trim()
+                                    }
                                     lookupScope.launch {
                                         try {
-                                            onRefreshPoi()
+                                            onRefreshPoi(query)
                                                 .onSuccess { result ->
                                                     if (editedName == null && editedAddress == null) {
                                                         selectedPlaceId = result.placeId
@@ -781,6 +799,7 @@ private fun VisitDetailSheet(
                                 }
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable(enabled = !lookingUp) {
+                                    nameTyped = false
                                     editedName = c.name
                                     editedAddress = c.address
                                     selectedPlaceId = c.placeId
@@ -923,7 +942,7 @@ private fun StickyRenameDialog(
     onThisVisitOnly: () -> Unit,
     onConfirm: (sticky: Boolean, retroactive: Boolean) -> Unit,
 ) {
-    var sticky by remember(pending) { mutableStateOf(true) }
+    var sticky by remember(pending) { mutableStateOf(false) }
     var retroactive by remember(pending) { mutableStateOf(false) }
 
     AlertDialog(

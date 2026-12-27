@@ -12,7 +12,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import xyz.draumaz.kuda.data.EngineMode
+import xyz.draumaz.kuda.data.KudaSettings
 import xyz.draumaz.kuda.data.LocalQueueDb
 import xyz.draumaz.kuda.data.RawPoint
 import xyz.draumaz.kuda.data.SettingsStore
@@ -115,13 +118,28 @@ class BatterySmartTracker(
         return LocationEngineFactory.create(context, mode).also { activeEngine = it }
     }
 
-    fun startOrReconfigure() {
+    // Serialize callbacks and reconfiguration so a late motion event cannot
+    // restart the engine after Off has stopped it.
+    private val trackingMutex = Mutex()
+
+    private fun withTracking(
+        onDisabled: () -> Unit = {},
+        action: suspend (KudaSettings) -> Unit,
+    ) {
         scope.launch {
-            val st = settingsStore.current()
-            if (!st.trackingEnabled || !LocationEngineFactory.hasFineLocation(context)) {
-                stop()
-                return@launch
+            trackingMutex.withLock {
+                val st = settingsStore.current()
+                if (st.onboardingDone && st.trackingEnabled && LocationEngineFactory.hasFineLocation(context)) {
+                    action(st)
+                } else {
+                    onDisabled()
+                }
             }
+        }
+    }
+
+    fun startOrReconfigure() {
+        withTracking(onDisabled = ::stop) { st ->
             val engine = engineFor(st.engineMode)
             engine.startActivityTransitions()
             val curState = currentState()
@@ -154,9 +172,7 @@ class BatterySmartTracker(
 
     fun onLocationsReceived(locations: List<Location>) {
         if (locations.isEmpty()) return
-        scope.launch {
-            val st = settingsStore.current()
-            if (!st.trackingEnabled) return@launch
+        withTracking { st ->
             val deviceId = settingsStore.getOrCreateDeviceId()
             val battery = readBatteryPct()
             val lastAct = prefs.getString(KEY_LAST_ACT, "UNKNOWN") ?: "UNKNOWN"
@@ -242,9 +258,7 @@ class BatterySmartTracker(
     }
 
     fun onActivityTransition(activityType: String, entered: Boolean) {
-        scope.launch {
-            val st = settingsStore.current()
-            if (!st.trackingEnabled) return@launch
+        withTracking { st ->
             val nowMs = System.currentTimeMillis()
             val editor = prefs.edit()
             if (entered) {
@@ -284,9 +298,7 @@ class BatterySmartTracker(
     }
 
     fun onMotionWakeup() {
-        scope.launch {
-            val st = settingsStore.current()
-            if (!st.trackingEnabled) return@launch
+        withTracking { st ->
             val engine = engineFor(st.engineMode)
             engine.clearGeofence()
             prefs.edit().putLong(KEY_STILL_SINCE_MS, 0L).putInt(KEY_CLUSTER_COUNT, 0).apply()
@@ -297,8 +309,7 @@ class BatterySmartTracker(
     }
 
     fun forceSingleFix(onDone: (Boolean) -> Unit = {}) {
-        scope.launch {
-            val st = settingsStore.current()
+        withTracking(onDisabled = { onDone(false) }) { st ->
             val engine = engineFor(st.engineMode)
             engine.requestSingleFix { loc ->
                 if (loc != null) {
