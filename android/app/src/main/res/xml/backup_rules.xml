@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="datastore/kuda_secrets.preferences_pb" />
+    <exclude domain="database" path="kuda_local.db" />
+    <exclude domain="database" path="kuda_local.db-wal" />
+    <exclude domain="database" path="kuda_local.db-shm" />
+    <exclude domain="sharedpref" path="kuda_tracker_state.xml" />
+</full-backup-content>

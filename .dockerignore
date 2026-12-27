@@ -1,0 +1,9 @@
+.git
+.codex-attachments
+.env
+android
+web/node_modules
+server/kuda-server
+server/webdist
+*.db*
+*.apk

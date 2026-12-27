@@ -1,0 +1,36 @@
+# Environment
+.env
+*.local
+
+# Server build artifacts & data
+server/kuda-server
+server/webdist/*
+!server/webdist/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+
+# Web
+web/node_modules/
+web/dist/
+
+# Android
+android/local.properties
+android/keystore.properties
+android/key.properties
+android/.gradle/
+android/.kotlin/
+android/build/
+android/**/build/
+android/gradle.lockfile
+android/settings-gradle.lockfile
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# IDE / OS
+.codex-attachments/
+.idea/
+.DS_Store
+*.swp

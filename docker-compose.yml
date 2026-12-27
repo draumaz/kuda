@@ -1,0 +1,21 @@
+services:
+  kuda:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: kuda:latest
+    container_name: kuda
+    restart: unless-stopped
+    ports:
+      - "${KUDA_PORT:-8089}:8080"
+    environment:
+      KUDA_AUTH_TOKEN: "${KUDA_AUTH_TOKEN:?Set KUDA_AUTH_TOKEN in .env before starting}"
+      KUDA_PORT: "8080"
+      KUDA_DB_PATH: "/data/kuda.db"
+      KUDA_GOOGLE_PLACES_KEY: "${KUDA_GOOGLE_PLACES_KEY:-}"
+      KUDA_OSRM_URL: "${KUDA_OSRM_URL:-}"
+    volumes:
+      - kuda_data:/data
+
+volumes:
+  kuda_data:
