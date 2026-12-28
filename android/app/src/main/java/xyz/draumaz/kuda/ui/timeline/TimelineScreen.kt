@@ -108,19 +108,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sign
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import xyz.draumaz.kuda.KudaApp
 import xyz.draumaz.kuda.data.DayTimeline
 import xyz.draumaz.kuda.data.KudaApiClient
 import xyz.draumaz.kuda.data.KudaSettings
+import xyz.draumaz.kuda.data.StartingPlace
 import xyz.draumaz.kuda.data.TimelineItem
+import xyz.draumaz.kuda.tracking.SyncWorker
 import xyz.draumaz.kuda.ui.components.ExpressiveShapes
 import xyz.draumaz.kuda.ui.components.FormatUtils
 import xyz.draumaz.kuda.ui.components.GlassDefaults
@@ -147,6 +152,7 @@ fun TimelineScreen(
     val daySwipeState = remember { DaySwipeState() }
     var daysByDate by remember { mutableStateOf<Map<LocalDate, DayTimeline>>(emptyMap()) }
     val day = daysByDate[selectedDate]
+    val diagnostics by app.tracker.diagnostics.collectAsStateWithLifecycle()
     var loading by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     val pullState = rememberPullToRefreshState()
@@ -168,7 +174,9 @@ fun TimelineScreen(
         }
     }
 
-    suspend fun fetchDay(date: LocalDate) {
+    // Let a post-upload refresh run after any older pull still in flight.
+    val fetchMutex = remember { Mutex() }
+    suspend fun fetchDay(date: LocalDate): Unit = fetchMutex.withLock {
         val key = date.toString()
         loading = true
         errorMsg = null
@@ -182,7 +190,7 @@ fun TimelineScreen(
         if (settings.serverUrl.isBlank() || settings.authToken.isBlank()) {
             loading = false
             errorMsg = "Configure your server in Settings."
-            return
+            return@withLock
         }
         val api = KudaApiClient(settings.serverUrl, settings.authToken)
         api.getDayRaw(key).fold(
@@ -200,12 +208,36 @@ fun TimelineScreen(
         loading = false
     }
 
+    // Older servers omit the origin. Resolve it separately so swiping days
+    // never waits for a second request, and never follow more than one day back.
+    val leadingMove = day?.items?.firstOrNull()?.takeIf { it.kind == "move" && day.startingPlace == null }
+    LaunchedEffect(selectedDate, leadingMove?.id, loading, settings.serverUrl, settings.authToken) {
+        if (loading || leadingMove == null) return@LaunchedEffect
+        val date = selectedDate
+        val previous = date.minusDays(1)
+        val priorDay = daysByDate[previous] ?: withContext(Dispatchers.IO) {
+            val key = previous.toString()
+            val cached = app.localDb.readCachedDayJson(key)
+            val raw = cached ?: KudaApiClient(settings.serverUrl, settings.authToken)
+                .getDayRaw(key).getOrNull()?.also { app.localDb.cacheDayJson(key, it) }
+            raw?.let { runCatching { KudaApiClient.parseDayTimeline(it) }.getOrNull() }
+        }
+        val origin = priorDay?.lastPlaceBefore(leadingMove) ?: return@LaunchedEffect
+        val current = daysByDate[date] ?: return@LaunchedEffect
+        if (current.startingPlace == null && current.items.firstOrNull()?.id == leadingMove.id) {
+            daysByDate = daysByDate + (date to current.copy(startingPlace = origin))
+        }
+    }
+
     fun triggerRefresh() {
         if (refreshing) return
         scope.launch {
             refreshing = true
             val startedAt = SystemClock.uptimeMillis()
             try {
+                if (selectedDate == today && settings.trackingEnabled && diagnostics.pendingQueueCount > 0) {
+                    SyncWorker.enqueueNow(context, settings.wifiOnlySync)
+                }
                 fetchDay(selectedDate)
                 val elapsed = SystemClock.uptimeMillis() - startedAt
                 val minLingerMs = 650L
@@ -218,7 +250,9 @@ fun TimelineScreen(
         }
     }
 
-    LaunchedEffect(selectedDate, settings.serverUrl, settings.authToken) {
+    // A pull may read the server before the queued upload finishes.
+    val lastSync = if (selectedDate == today) diagnostics.lastSyncTimeMs else 0L
+    LaunchedEffect(selectedDate, settings.serverUrl, settings.authToken, lastSync) {
         fetchDay(selectedDate)
     }
 
@@ -335,6 +369,11 @@ fun TimelineScreen(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (items.first().kind == "move") {
+                            item(key = "starting-place") {
+                                StartingPlaceCard(shownDay?.startingPlace, items.first())
+                            }
+                        }
                         items(items, key = { it.id }) { item ->
                             if (item.kind == "visit") {
                                 VisitCard(
@@ -511,6 +550,46 @@ private fun SummaryChip(icon: androidx.compose.ui.graphics.vector.ImageVector, t
         ) {
             Icon(icon, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
             Text(text, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun StartingPlaceCard(place: StartingPlace?, move: TimelineItem) {
+    val cs = MaterialTheme.colorScheme
+    val point = place?.let { it.lon to it.lat }
+        ?: move.polyline.firstOrNull() ?: move.snappedPolyline.firstOrNull()
+    val detail = place?.address?.takeIf { it.isNotBlank() }
+        ?: point?.let { (lon, lat) -> String.format(java.util.Locale.ROOT, "%.4f, %.4f", lat, lon) }
+        ?: "Location unavailable"
+    val category = place?.category.orEmpty()
+    Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ShapeBadge(
+                icon = ModeColors.categoryIcon(category),
+                shape = ExpressiveShapes.forKey(category.ifBlank { "origin" }),
+                container = cs.secondaryContainer,
+                content = cs.onSecondaryContainer,
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    place?.name.orEmpty().ifBlank { "Starting point" },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (place?.previousDay == true) "Last place from previous day" else "Start of route",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.primary,
+                )
+            }
         }
     }
 }

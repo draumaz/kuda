@@ -29,4 +29,13 @@ class PointFilterTest {
         val jitter = CandidateFix(1_030_000L, 37.77492, -122.41941, 10f, 0f)
         assertFalse(PointFilter.shouldAccept(jitter, prev))
     }
+
+    @Test
+    fun distanceThresholdStillLetsThroughEvidenceOfAStop() {
+        val prev = CandidateFix(1_000_000L, 1.0, 2.0, 8f, 0f)
+        val drift = prev.copy(recordedAtMs = 1_060_000L, lat = 1.00012)
+        assertFalse(PointFilter.shouldAccept(drift, prev, 20f))
+        assertTrue(PointFilter.shouldAccept(drift, prev, 10f))
+        assertTrue(PointFilter.shouldAccept(prev.copy(recordedAtMs = 1_120_000L), prev, 75f))
+    }
 }

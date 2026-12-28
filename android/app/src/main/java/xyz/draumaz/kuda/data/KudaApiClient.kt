@@ -313,6 +313,16 @@ class KudaApiClient(
                 items = items,
                 summary = summary,
                 rawPointCount = obj.optInt("raw_point_count", 0),
+                startingPlace = obj.optJSONObject("starting_place")?.let {
+                    StartingPlace(
+                        name = it.optString("name"),
+                        address = it.optString("address"),
+                        category = it.optString("category"),
+                        lat = it.getDouble("lat"),
+                        lon = it.getDouble("lon"),
+                        previousDay = it.optBoolean("previous_day"),
+                    )
+                },
             )
         }
 

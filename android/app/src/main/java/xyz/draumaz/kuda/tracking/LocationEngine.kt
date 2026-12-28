@@ -122,10 +122,8 @@ class GmsLocationEngine(private val context: Context) : LocationEngine {
         }
         val interval = if (vehicleMode) preset.vehicleIntervalMs else preset.balancedIntervalMs
         val maxDelay = if (vehicleMode) preset.vehicleMaxDelayMs else preset.balancedMaxDelayMs
-        val minDist = if (vehicleMode) preset.vehicleMinDistM else preset.balancedMinDistM
         val req = GmsLocationRequest.Builder(priority, interval)
             .setMinUpdateIntervalMillis(interval / 2)
-            .setMinUpdateDistanceMeters(minDist)
             .setMaxUpdateDelayMillis(maxDelay)
             .setWaitForAccurateLocation(false)
             .build()
@@ -243,7 +241,6 @@ class AospLocationEngine(private val context: Context) : LocationEngine {
         disarmSignificantMotion()
         val interval = if (vehicleMode) preset.vehicleIntervalMs else preset.balancedIntervalMs
         val maxDelay = if (vehicleMode) preset.vehicleMaxDelayMs else preset.balancedMaxDelayMs
-        val minDist = if (vehicleMode) preset.vehicleMinDistM else preset.balancedMinDistM
         val quality = if (vehicleMode || preset == TrackingPreset.HIGH_DETAIL) {
             LocationRequest.QUALITY_HIGH_ACCURACY
         } else {
@@ -252,7 +249,6 @@ class AospLocationEngine(private val context: Context) : LocationEngine {
         val req = LocationRequest.Builder(interval)
             .setQuality(quality)
             .setMinUpdateIntervalMillis(interval / 2)
-            .setMinUpdateDistanceMeters(minDist)
             .setMaxUpdateDelayMillis(maxDelay)
             .build()
         val provider = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

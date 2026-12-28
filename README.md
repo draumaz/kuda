@@ -43,7 +43,7 @@ On the web, numbered stops link the day's itinerary to the map. Solid orange lin
 - **Battery-Healthy Android Tracking**:
   - Zero persistent foreground service — uses `PendingIntent` receivers with Play Services **Fused Location Provider**, **Activity Recognition**, and **Geofencing** (with automatic AOSP `LocationManager.FUSED_PROVIDER` + `Sensor.TYPE_SIGNIFICANT_MOTION` fallback).
   - 3-state adaptive machine (`STATIONARY_SLEEP` → `MOVING_BALANCED` → `MOVING_VEHICLE`) with hardware batching (`maxUpdateDelayMillis`), 120m exit geofences while stationary, and a 2-minute red-light guard.
-  - Gzip-batched `WorkManager` uploads every 30 minutes, on visit arrival, or when 200+ points queue.
+  - New points schedule a batched upload after two minutes. Confirmed arrivals and queues of 200+ points request an immediate upload. A 15-minute periodic sync provides a fallback. Android background limits and network availability can delay uploads.
   - Designed in the Material 3 Expressive visual language of **Sustenance** and **Kestrel** (Google Sans Flex Chunky, Vivid Monet dynamic color, Kestrel floating frosted-glass pill nav, predictive-back card transitions).
 
 ## Quickstart (Server)

@@ -436,3 +436,76 @@ func TestHeatmapRecentBounds(t *testing.T) {
 		t.Fatalf("expected SF recent_bounds excluding NYC, got %+v", rb)
 	}
 }
+
+func TestArrivalAfterWalking(t *testing.T) {
+	for _, activity := range []string{"STILL", "WALKING"} {
+		points := []RawPoint{
+			{Lat: 1, Lon: 2, RecordedAtMs: 100000, ActivityType: "WALKING"},
+			{Lat: 1.001, Lon: 2, RecordedAtMs: 180000, ActivityType: "WALKING"},
+		}
+		// The phone retains one stationary sample every two minutes.
+		for n := 0; n < 3; n++ {
+			points = append(points, RawPoint{
+				Lat: 1.002, Lon: 2, RecordedAtMs: int64(260000 + n*120000), ActivityType: activity,
+			})
+			segments := segmentChunk(filterNoisePoints(points), 4*60_000)
+			wantVisit := n == 2 || (n == 1 && activity == "STILL")
+			if gotVisit := len(segments) > 0 && segments[len(segments)-1].kind == "visit"; gotVisit != wantVisit {
+				t.Fatalf("activity %s after %d minutes: %+v", activity, n*2, segments)
+			}
+		}
+	}
+}
+
+func TestDayStartingPlace(t *testing.T) {
+	const offset = -480
+	midnight := time.Date(2026, 12, 22, 0, 0, 0, 0, time.FixedZone("client", offset*60))
+	for _, tc := range []struct {
+		name     string
+		visitEnd int
+		movement int
+		tripAway bool
+		carry    bool
+	}{
+		{"overnight gap", -1, 7, false, true},
+		{"overnight trip", -2, -1, false, true},
+		{"older visit", -25, 7, false, false},
+		{"left last place", -4, 7, true, false},
+		{"overnight visit already visible", 6, 7, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openTestStore(t)
+			ms := func(h int) int64 { return midnight.Add(time.Duration(h) * time.Hour).UnixMilli() }
+			_, err := st.db.Exec(`
+				INSERT INTO timeline_items(kind, start_ms, end_ms, day_key, place_name, lat, lon, polyline_json, distance_m)
+				VALUES ('visit', ?, ?, '2026-12-22', 'Home', 1, 2, '[]', 0),
+				       ('move', ?, ?, '2026-12-22', '', 4, 5, '[[2,1],[5,4]]', 500)
+			`, ms(tc.visitEnd-8), ms(tc.visitEnd), ms(tc.movement), ms(tc.movement+2))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.tripAway {
+				if _, err := st.db.Exec(`INSERT INTO timeline_items(kind, start_ms, end_ms, day_key) VALUES ('move', ?, ?, '2026-12-22')`, ms(-3), ms(-2)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			day, err := st.GetDayTimeline("2026-12-22", offset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.visitEnd > 0 {
+				if day.StartingPlace != nil || day.Summary.VisitCount != 1 || len(day.Items) != 2 {
+					t.Fatalf("duplicated overnight visit: %+v", day)
+				}
+				return
+			}
+			origin := day.StartingPlace
+			if origin == nil || origin.PreviousDay != tc.carry || (origin.Name == "Home") != tc.carry || origin.Lat != 1 || origin.Lon != 2 {
+				t.Fatalf("unexpected starting place: %+v", origin)
+			}
+			if len(day.Items) != 1 || day.Items[0].Kind != "move" || day.Summary.VisitCount != 0 || day.Summary.TotalDistanceM != 500 {
+				t.Fatalf("changed recorded items or totals: %+v", day)
+			}
+		})
+	}
+}

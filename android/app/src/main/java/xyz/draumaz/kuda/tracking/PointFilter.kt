@@ -26,7 +26,7 @@ object PointFilter {
     private const val JITTER_DIST_M = 10.0
     private const val JITTER_WINDOW_MS = 120_000L
 
-    fun shouldAccept(candidate: CandidateFix, lastAccepted: CandidateFix?): Boolean {
+    fun shouldAccept(candidate: CandidateFix, lastAccepted: CandidateFix?, minDistanceM: Float = 0f): Boolean {
         if (candidate.lat.isNaN() || candidate.lon.isNaN()) return false
         if (candidate.lat !in -90.0..90.0 || candidate.lon !in -180.0..180.0) return false
         if (candidate.recordedAtMs <= 0L) return false
@@ -46,7 +46,9 @@ object PointFilter {
             if (dtSec > 0 && dist / dtSec > MAX_SPEED_MPS && dist < 100_000.0) {
                 return false
             }
-            if (dist < JITTER_DIST_M && dtMs < JITTER_WINDOW_MS) {
+            // A provider distance gate can suppress all evidence of a stop.
+            // Keep the preset spacing for moving points but allow a stationary sample every two minutes.
+            if (dist < maxOf(JITTER_DIST_M, minDistanceM.toDouble()) && dtMs < JITTER_WINDOW_MS) {
                 return false
             }
         }

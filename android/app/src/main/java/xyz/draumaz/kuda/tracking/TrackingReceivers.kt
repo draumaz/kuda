@@ -25,7 +25,9 @@ class LocationUpdateReceiver : BroadcastReceiver() {
             if (legacy != null) locations.add(legacy)
         }
         if (locations.isNotEmpty()) {
-            app.tracker.onLocationsReceived(locations)
+            // Keep the process alive until the batch is queued and sync is scheduled.
+            val pending = goAsync()
+            app.tracker.onLocationsReceived(locations).invokeOnCompletion { pending.finish() }
         }
     }
 

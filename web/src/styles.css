@@ -430,6 +430,7 @@ body,
   gap: 4px;
 }
 
+.starting-place,
 .visit-card {
   display: flex;
   gap: 12px;
@@ -437,6 +438,9 @@ body,
   border-radius: 22px;
   background: var(--surface-solid);
   border: 1px solid var(--border);
+}
+
+.visit-card {
   cursor: pointer;
   transition:
     transform 240ms var(--m3e-spring),

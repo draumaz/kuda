@@ -76,24 +76,29 @@ class SyncWorker(
             .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .build()
 
-        fun enqueueNow(context: Context, wifiOnly: Boolean = false) {
+        fun enqueueNow(context: Context, wifiOnly: Boolean = false) =
+            scheduleUpload(context, wifiOnly, immediate = true)
+
+        fun scheduleUpload(context: Context, wifiOnly: Boolean, immediate: Boolean) {
+            // Keep the first deadline even if more fixes arrive before it.
             val req = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setInitialDelay(if (immediate) 0L else 2L, TimeUnit.MINUTES)
                 .setConstraints(constraints(wifiOnly))
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 IMMEDIATE_NAME,
-                ExistingWorkPolicy.REPLACE,
+                if (immediate) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                 req,
             )
         }
 
-        fun ensurePeriodicScheduled(context: Context, wifiOnly: Boolean = false, replace: Boolean = false) {
-            val req = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
+        fun ensurePeriodicScheduled(context: Context, wifiOnly: Boolean = false) {
+            val req = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
                 .setConstraints(constraints(wifiOnly))
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 PERIODIC_NAME,
-                if (replace) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 req,
             )
         }

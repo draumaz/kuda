@@ -344,7 +344,8 @@ fun SettingsScreen(
                         Switch(checked = settings.wifiOnlySync, onCheckedChange = { v ->
                             scope.launch {
                                 app.settingsStore.setWifiOnly(v)
-                                SyncWorker.ensurePeriodicScheduled(context, v, replace = true)
+                                if (settings.trackingEnabled) SyncWorker.ensurePeriodicScheduled(context, v)
+                                SyncWorker.enqueueNow(context, v)
                             }
                         })
                     }

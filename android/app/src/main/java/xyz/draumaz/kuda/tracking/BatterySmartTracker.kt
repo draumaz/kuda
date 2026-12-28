@@ -7,6 +7,7 @@ import android.location.Location
 import android.os.BatteryManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,7 +40,7 @@ data class TrackerDiagnostics(
 object TrackerStateMachine {
     const val STILL_CONFIRM_MS = 2 * 60_000L
     const val STATIONARY_CLUSTER_RADIUS_M = 40.0
-    const val STATIONARY_FIX_SPAN_MS = 3 * 60_000L
+    const val STATIONARY_FIX_SPAN_MS = 4 * 60_000L
     const val VEHICLE_SPEED_MPS = 6.5f
 
     data class TransitionInput(
@@ -59,6 +60,17 @@ object TrackerStateMachine {
     )
 
     fun evaluate(input: TransitionInput): TransitionDecision {
+        // A missed activity exit can leave WALKING latched well after arrival.
+        // Require the server's default four-minute dwell before overriding it.
+        val clusterConfirmed = input.stationaryClusterCount >= 3 &&
+            input.stationaryClusterSpanMs >= STATIONARY_FIX_SPAN_MS &&
+            (input.recentSpeedMps ?: 0f) < 1f
+        if (clusterConfirmed) {
+            return TransitionDecision(
+                nextState = TrackingState.STATIONARY_SLEEP,
+                enterSleep = input.currentState != TrackingState.STATIONARY_SLEEP,
+            )
+        }
         // Explicit moving activity wakes from sleep or escalates to vehicle.
         if (input.activityType == "IN_VEHICLE" || (input.recentSpeedMps ?: 0f) >= VEHICLE_SPEED_MPS) {
             return TransitionDecision(
@@ -80,11 +92,10 @@ object TrackerStateMachine {
         // Red-light guard: STILL must persist >= 2 min before dropping into geofence sleep.
         val stillConfirmed = input.activityType == "STILL" &&
             input.stillSinceMs > 0L &&
-            (input.nowMs - input.stillSinceMs) >= STILL_CONFIRM_MS
-        val clusterConfirmed = input.stationaryClusterCount >= 3 &&
-            input.stationaryClusterSpanMs >= STATIONARY_FIX_SPAN_MS
-
-        if ((stillConfirmed || clusterConfirmed) && input.currentState != TrackingState.STATIONARY_SLEEP) {
+            (input.nowMs - input.stillSinceMs) >= STILL_CONFIRM_MS &&
+            input.stationaryClusterCount >= 2 &&
+            input.stationaryClusterSpanMs >= STILL_CONFIRM_MS
+        if (stillConfirmed && input.currentState != TrackingState.STATIONARY_SLEEP) {
             return TransitionDecision(
                 nextState = TrackingState.STATIONARY_SLEEP,
                 enterSleep = true,
@@ -125,7 +136,7 @@ class BatterySmartTracker(
     private fun withTracking(
         onDisabled: () -> Unit = {},
         action: suspend (KudaSettings) -> Unit,
-    ) {
+    ): Job =
         scope.launch {
             trackingMutex.withLock {
                 val st = settingsStore.current()
@@ -136,7 +147,6 @@ class BatterySmartTracker(
                 }
             }
         }
-    }
 
     fun startOrReconfigure() {
         withTracking(onDisabled = ::stop) { st ->
@@ -170,8 +180,7 @@ class BatterySmartTracker(
         refreshDiagnostics()
     }
 
-    fun onLocationsReceived(locations: List<Location>) {
-        if (locations.isEmpty()) return
+    fun onLocationsReceived(locations: List<Location>): Job =
         withTracking { st ->
             val deviceId = settingsStore.getOrCreateDeviceId()
             val battery = readBatteryPct()
@@ -184,6 +193,11 @@ class BatterySmartTracker(
             var anchorLon = prefs.getFloat(KEY_ANCHOR_LON, 0f).toDouble()
             var newestSpeed: Float? = null
             var acceptedAny = false
+            val minDistance = when (currentState()) {
+                TrackingState.MOVING_VEHICLE -> st.preset.vehicleMinDistM
+                TrackingState.MOVING_BALANCED -> st.preset.balancedMinDistM
+                else -> 0f
+            }
 
             for (loc in locations.sortedBy { it.time }) {
                 val cand = CandidateFix(
@@ -193,7 +207,7 @@ class BatterySmartTracker(
                     accuracyM = if (loc.hasAccuracy()) loc.accuracy else null,
                     speedMps = if (loc.hasSpeed()) loc.speed else null,
                 )
-                if (!PointFilter.shouldAccept(cand, lastFix)) continue
+                if (!PointFilter.shouldAccept(cand, lastFix, minDistance)) continue
                 db.enqueue(
                     RawPoint(
                         deviceId = deviceId,
@@ -235,13 +249,12 @@ class BatterySmartTracker(
                     .putFloat(KEY_ANCHOR_LON, anchorLon.toFloat())
                     .apply()
 
-                val nowMs = System.currentTimeMillis()
                 val decision = TrackerStateMachine.evaluate(
                     TrackerStateMachine.TransitionInput(
                         currentState = currentState(),
                         activityType = lastAct,
                         stillSinceMs = prefs.getLong(KEY_STILL_SINCE_MS, 0L),
-                        nowMs = nowMs,
+                        nowMs = lastFix.recordedAtMs,
                         recentSpeedMps = newestSpeed,
                         stationaryClusterCount = clusterCount,
                         stationaryClusterSpanMs = if (clusterStartMs > 0) lastFix.recordedAtMs - clusterStartMs else 0L,
@@ -249,13 +262,12 @@ class BatterySmartTracker(
                 )
                 applyDecision(decision, st.preset, st.engineMode, st.wifiOnlySync, lastFix.lat, lastFix.lon)
 
-                if (db.pendingCount() >= 200) {
-                    SyncWorker.enqueueNow(context, st.wifiOnlySync)
+                if (!decision.enterSleep) {
+                    SyncWorker.scheduleUpload(context, st.wifiOnlySync, immediate = db.pendingCount() >= 200)
                 }
             }
             refreshDiagnostics()
         }
-    }
 
     fun onActivityTransition(activityType: String, entered: Boolean) {
         withTracking { st ->
@@ -263,12 +275,11 @@ class BatterySmartTracker(
             val editor = prefs.edit()
             if (entered) {
                 editor.putString(KEY_LAST_ACT, activityType)
-                if (activityType == "STILL") {
-                    editor.putLong(KEY_STILL_SINCE_MS, nowMs)
-                } else {
-                    editor.putLong(KEY_STILL_SINCE_MS, 0L)
-                }
-            } else if (activityType == "STILL") {
+                editor.putLong(KEY_STILL_SINCE_MS, if (activityType == "STILL") nowMs else 0L)
+                // Measure dwell from fresh samples, never the preceding walk or drive.
+                editor.putInt(KEY_CLUSTER_COUNT, 0)
+            } else if (prefs.getString(KEY_LAST_ACT, null) == activityType) {
+                editor.putString(KEY_LAST_ACT, "UNKNOWN")
                 editor.putLong(KEY_STILL_SINCE_MS, 0L)
             }
             editor.apply()

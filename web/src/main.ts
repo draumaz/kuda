@@ -327,6 +327,24 @@ async function loadCalendar(month: string): Promise<void> {
   renderSidebar();
 }
 
+function renderStartingPlace(day: DayTimelineResponse | null): string {
+  const move = day?.items[0];
+  if (!day || move?.kind !== 'move') return '';
+  const place = day.starting_place;
+  const point = place ? [place.lon, place.lat] : move.polyline?.[0] ?? move.snapped_polyline?.[0];
+  const detail = place?.address || (point ? `${point[1].toFixed(4)}, ${point[0].toFixed(4)}` : 'Location unavailable');
+  return `
+    <div class="starting-place">
+      <span class="badge-circle"><span class="ms">${categoryIcon(place?.category)}</span></span>
+      <div class="visit-content">
+        <div class="visit-title"><strong>${escapeHtml(place?.name || 'Starting point')}</strong></div>
+        <div class="visit-addr">${escapeHtml(detail)}</div>
+        <div class="visit-time">${place?.previous_day ? 'Last place from previous day' : 'Start of route'}</div>
+      </div>
+    </div>
+  `;
+}
+
 function renderSidebar(): void {
   if (!sidebarEl) return;
   const day = state.day;
@@ -364,6 +382,7 @@ function renderSidebar(): void {
     ` : ''}
 
     <div class="timeline-list">
+      ${renderStartingPlace(day)}
       ${items.length === 0 ? `
         <div class="empty-state">
           <span class="ms large">location_off</span>

@@ -38,4 +38,12 @@ class CollapsedVisitsTest {
         val trip = first.copy(id = 3, kind = "move")
         assertEquals(3, DayTimeline("test", listOf(first, trip, next)).collapseVisits().items.size)
     }
+
+    @Test fun previousDayOriginIgnoresTheSameOvernightTripAndStopsAtInterveningTravel() {
+        val trip = first.copy(id = 3, kind = "move", startMs = 200 * minute, endMs = 240 * minute)
+        val previous = DayTimeline("previous", listOf(first, trip))
+        assertEquals("Home", previous.lastPlaceBefore(trip)?.name)
+        val away = next.copy(kind = "move")
+        assertEquals(null, previous.copy(items = listOf(first, away, trip)).lastPlaceBefore(trip))
+    }
 }

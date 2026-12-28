@@ -1,6 +1,7 @@
 package xyz.draumaz.kuda.ui.timeline
 
 import xyz.draumaz.kuda.data.DayTimeline
+import xyz.draumaz.kuda.data.StartingPlace
 import xyz.draumaz.kuda.data.TimelineItem
 
 private const val MAX_GAP_MS = 15 * 60 * 1000L
@@ -41,4 +42,13 @@ internal fun DayTimeline.collapseVisits(): DayTimeline {
         }
     }
     return copy(items = rows, summary = summary.copy(visitCount = rows.count { it.kind == "visit" }))
+}
+
+// Compatibility with day responses cached or served before starting_place existed.
+internal fun DayTimeline.lastPlaceBefore(move: TimelineItem): StartingPlace? {
+    val last = items.filter { it.id != move.id && it.endMs <= move.startMs }
+        .maxWithOrNull(compareBy<TimelineItem> { it.endMs }.thenBy { it.startMs }.thenBy { it.id })
+        ?: return null
+    if (last.kind != "visit") return null
+    return StartingPlace(last.placeName, last.placeAddress, last.placeCategory, last.lat, last.lon, previousDay = true)
 }

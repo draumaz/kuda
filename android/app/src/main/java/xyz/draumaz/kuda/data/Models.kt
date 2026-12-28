@@ -62,11 +62,21 @@ data class DaySummary(
     val pointCount: Int = 0,
 )
 
+data class StartingPlace(
+    val name: String,
+    val address: String,
+    val category: String,
+    val lat: Double,
+    val lon: Double,
+    val previousDay: Boolean,
+)
+
 data class DayTimeline(
     val date: String,
     val items: List<TimelineItem> = emptyList(),
     val summary: DaySummary = DaySummary(),
     val rawPointCount: Int = 0,
+    val startingPlace: StartingPlace? = null,
 )
 
 data class CalendarDayStat(

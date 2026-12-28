@@ -102,7 +102,18 @@ type DaySummary struct {
 	PointCount       int                `json:"point_count"`
 }
 
+// StartingPlace provides context for a leading move without creating a visit.
+type StartingPlace struct {
+	Name        string  `json:"name,omitempty"`
+	Address     string  `json:"address,omitempty"`
+	Category    string  `json:"category,omitempty"`
+	Lat         float64 `json:"lat"`
+	Lon         float64 `json:"lon"`
+	PreviousDay bool    `json:"previous_day,omitempty"`
+}
+
 type DayTimelineResponse struct {
+	StartingPlace *StartingPlace `json:"starting_place,omitempty"`
 	Date          string         `json:"date"`
 	Items         []TimelineItem `json:"items"`
 	Summary       DaySummary     `json:"summary"`

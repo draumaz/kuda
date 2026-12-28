@@ -47,6 +47,14 @@ export interface DaySummary {
 }
 
 export interface DayTimelineResponse {
+  starting_place?: {
+    name?: string;
+    address?: string;
+    category?: string;
+    lat: number;
+    lon: number;
+    previous_day?: boolean;
+  };
   date: string;
   items: TimelineItem[];
   summary: DaySummary;

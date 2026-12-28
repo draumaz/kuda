@@ -104,6 +104,7 @@ func OpenStore(dbPath string) (*Store, error) {
 			enrich_attempted_ms INTEGER NOT NULL DEFAULT 0
 		);
 		CREATE INDEX IF NOT EXISTS idx_timeline_time ON timeline_items(start_ms, end_ms);
+		CREATE INDEX IF NOT EXISTS idx_timeline_end ON timeline_items(end_ms, start_ms);
 		CREATE INDEX IF NOT EXISTS idx_timeline_day ON timeline_items(day_key, start_ms);
 		CREATE INDEX IF NOT EXISTS idx_timeline_place ON timeline_items(place_id);
 
@@ -530,12 +531,54 @@ func (s *Store) GetDayTimeline(dateStr string, tzOffsetMinutes int) (*DayTimelin
 		}
 	}
 
+	var origin *StartingPlace
+	if len(items) > 0 && items[0].Kind == "move" {
+		origin, err = s.startingPlace(items[0], dayStart.AddDate(0, 0, -1).UnixMilli())
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &DayTimelineResponse{
+		StartingPlace: origin,
 		Date:          dateKey,
 		Items:         items,
 		Summary:       summary,
 		RawPointCount: rawCount,
 	}, nil
+}
+
+func (s *Store) startingPlace(move TimelineItem, yesterdayMs int64) (*StartingPlace, error) {
+	// Look before the actual departure, even if the trip straddles midnight.
+	// A later trip away from a visit invalidates it as an overnight location.
+	var previous StartingPlace
+	var kind string
+	err := s.db.QueryRow(`
+		SELECT kind, place_name, place_address, place_category, lat, lon
+		FROM timeline_items
+		WHERE end_ms >= ? AND end_ms <= ? AND id != ?
+		ORDER BY end_ms DESC, start_ms DESC, id DESC LIMIT 1
+	`, yesterdayMs, move.StartMs, move.ID).Scan(&kind, &previous.Name, &previous.Address,
+		&previous.Category, &previous.Lat, &previous.Lon)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if kind == "visit" {
+		previous.PreviousDay = true
+		return &previous, nil
+	}
+
+	// A movement's lat/lon is its midpoint. Only the path identifies its start.
+	for _, line := range [][][]float64{move.Polyline, move.SnappedPolyline} {
+		if len(line) == 0 || len(line[0]) < 2 || !validLatLon(line[0][1], line[0][0]) {
+			continue
+		}
+		origin := &StartingPlace{Lat: line[0][1], Lon: line[0][0]}
+		if place, _, err := s.FindMatchingPlace(origin.Lat, origin.Lon, 40); err == nil && place != nil {
+			origin.Name, origin.Address, origin.Category = place.Name, place.Address, place.Category
+		}
+		return origin, nil
+	}
+	return nil, nil
 }
 
 func (s *Store) loadCandidatesForItems(itemIDs []int64) (map[int64][]PlaceCandidate, error) {
