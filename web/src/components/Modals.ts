@@ -1,4 +1,4 @@
-import { api, setToken, type Place } from '../api';
+import { api, setToken, type TimelineItem, type Place } from '../api';
 import { categoryIcon, escapeHtml, formatBytes, formatDuration } from '../format';
 
 function createModal(root: HTMLElement, onClose: () => void): { overlay: HTMLElement; modal: HTMLElement } {
@@ -247,4 +247,80 @@ export async function openSettingsModal(
     setToken('');
     onLogout();
   });
+}
+
+
+export function openStartingPlaceModal(
+  root: HTMLElement, move: TimelineItem, inferred: string | undefined,
+  close: () => void, saved: () => void,
+): void {
+  const { modal } = createModal(root, close);
+  modal.innerHTML = `
+    <div class="modal-head"><h3>Edit starting place</h3>
+      <button class="icon-btn" data-close aria-label="Close"><span class="ms">close</span></button>
+    </div>
+    <div class="modal-body">
+      <label class="field"><span>Place name</span><input data-name required /></label>
+      <p class="muted">Only changes the start of this trip.</p>
+      <div class="candidate-list"></div><p role="status"></p>
+    </div>
+    <div class="modal-foot">
+      <button class="pill-btn subtle" data-cancel>Cancel</button>
+      <button class="pill-btn primary" data-save>Save</button>
+    </div>`;
+  const input = modal.querySelector<HTMLInputElement>('[data-name]')!;
+  const list = modal.querySelector<HTMLElement>('.candidate-list')!;
+  const status = modal.querySelector<HTMLElement>('[role=status]')!;
+  const save = modal.querySelector<HTMLButtonElement>('[data-save]')!;
+  input.value = move.place_name || inferred || '';
+  input.focus();
+  input.select();
+  let selected: Place | undefined;
+  let places: Place[] = [];
+  function render() {
+    const name = input.value.trim().toLowerCase();
+    save.disabled = !name;
+    const matches = (place: Place) => Number(place.name.toLowerCase().includes(name));
+    const choices = [...places].sort((a, b) => matches(b) - matches(a)).slice(0, 5);
+    list.innerHTML = choices.map(p => `
+      <button class="candidate-row" data-id="${p.id}">
+        <span class="ms">${selected === p ? 'check' : categoryIcon(p.custom_label || p.category)}</span>
+        <span class="candidate-info"><strong>${escapeHtml(p.name)}</strong>
+        <small>${escapeHtml(p.address || p.category)}</small></span>
+      </button>`).join('');
+  }
+  render();
+  const start = move.polyline?.[0] ?? move.snapped_polyline?.[0];
+  api.listPlaces().then(res => {
+    places = (res.places ?? []).filter(p => p.is_custom || p.visit_count);
+    if (start) {
+      const scale = Math.cos(start[1] * Math.PI / 180);
+      const distance = (p: Place) => Math.hypot(p.lat - start[1], (p.lon - start[0]) * scale);
+      places.sort((a, b) => distance(a) - distance(b));
+    }
+    if (!input.disabled) render();
+  }).catch(() => { status.textContent = 'Couldn’t load places. You can still enter a name.'; });
+  input.oninput = () => { selected = undefined; render(); };
+  list.onclick = event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('[data-id]');
+    if (!button) return;
+    selected = places.find(p => p.id === Number(button.dataset.id));
+    if (selected) input.value = selected.name;
+    render();
+  };
+  modal.querySelectorAll('button[data-close],button[data-cancel]').forEach(b => b.addEventListener('click', close));
+  save.onclick = async () => {
+    const name = input.value.trim();
+    if (!name) return;
+    const match = selected ?? places.find(p => p.name.toLowerCase() === name.toLowerCase());
+    save.disabled = input.disabled = list.inert = true;
+    try {
+      await api.updateItem(move.id, match ? { place_id: match.id, user_confirmed: true }
+        : { place_name: name, place_category: 'place', place_address: '', user_confirmed: true });
+      if (modal.isConnected) saved();
+    } catch {
+      save.disabled = input.disabled = list.inert = false;
+      status.textContent = 'Couldn’t save the starting place. Try again.';
+    }
+  };
 }

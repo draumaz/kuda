@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.Place
@@ -123,6 +124,7 @@ import xyz.draumaz.kuda.KudaApp
 import xyz.draumaz.kuda.data.DayTimeline
 import xyz.draumaz.kuda.data.KudaApiClient
 import xyz.draumaz.kuda.data.KudaSettings
+import xyz.draumaz.kuda.data.Place
 import xyz.draumaz.kuda.data.StartingPlace
 import xyz.draumaz.kuda.data.TimelineItem
 import xyz.draumaz.kuda.tracking.SyncWorker
@@ -161,6 +163,7 @@ fun TimelineScreen(
     var pillHeightPx by remember { mutableIntStateOf(0) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var selectedItemId by remember(selectedDate) { mutableStateOf<Long?>(null) }
+    var editingStart by remember(selectedDate) { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<TimelineItem?>(null) }
 
     LaunchedEffect(pullState.distanceFraction) {
@@ -210,21 +213,26 @@ fun TimelineScreen(
 
     // Older servers omit the origin. Resolve it separately so swiping days
     // never waits for a second request, and never follow more than one day back.
-    val leadingMove = day?.items?.firstOrNull()?.takeIf { it.kind == "move" && day.startingPlace == null }
+    val leadingMove = day?.items?.firstOrNull()?.takeIf {
+        it.kind == "move" && it.placeName.isBlank() &&
+            (day.startingPlace?.name.isNullOrBlank() || day.startingPlace?.previousDay == true)
+    }
     LaunchedEffect(selectedDate, leadingMove?.id, loading, settings.serverUrl, settings.authToken) {
         if (loading || leadingMove == null) return@LaunchedEffect
         val date = selectedDate
+        val api = KudaApiClient(settings.serverUrl, settings.authToken)
+        val nearby = api.listPlaces().getOrNull()?.let { leadingMove.nearestStart(it) }
+        if (nearby == null && day?.startingPlace?.previousDay == true) return@LaunchedEffect
         val previous = date.minusDays(1)
-        val priorDay = daysByDate[previous] ?: withContext(Dispatchers.IO) {
+        val priorDay = if (nearby != null) null else daysByDate[previous] ?: withContext(Dispatchers.IO) {
             val key = previous.toString()
             val cached = app.localDb.readCachedDayJson(key)
-            val raw = cached ?: KudaApiClient(settings.serverUrl, settings.authToken)
-                .getDayRaw(key).getOrNull()?.also { app.localDb.cacheDayJson(key, it) }
+            val raw = cached ?: api.getDayRaw(key).getOrNull()?.also { app.localDb.cacheDayJson(key, it) }
             raw?.let { runCatching { KudaApiClient.parseDayTimeline(it) }.getOrNull() }
         }
-        val origin = priorDay?.lastPlaceBefore(leadingMove) ?: return@LaunchedEffect
+        val origin = nearby ?: priorDay?.lastPlaceBefore(leadingMove) ?: return@LaunchedEffect
         val current = daysByDate[date] ?: return@LaunchedEffect
-        if (current.startingPlace == null && current.items.firstOrNull()?.id == leadingMove.id) {
+        if (current.items.firstOrNull()?.id == leadingMove.id && current.items.first().placeName.isBlank()) {
             daysByDate = daysByDate + (date to current.copy(startingPlace = origin))
         }
     }
@@ -371,7 +379,7 @@ fun TimelineScreen(
                     ) {
                         if (items.first().kind == "move") {
                             item(key = "starting-place") {
-                                StartingPlaceCard(shownDay?.startingPlace, items.first())
+                                StartingPlaceCard(shownDay?.startingPlace, items.first()) { editingStart = true }
                             }
                         }
                         items(items, key = { it.id }) { item ->
@@ -474,6 +482,19 @@ fun TimelineScreen(
         }
     }
 
+    if (editingStart) {
+        val move = day?.items?.firstOrNull()
+        if (move?.kind == "move") {
+            EditStartingPlace(move, day.startingPlace, settings, onClose = { editingStart = false }) { updated ->
+                editingStart = false
+                daysByDate = daysByDate + (selectedDate to day.copy(items = day.items.map {
+                    if (it.id == updated.id) updated else it
+                }))
+                scope.launch { fetchDay(selectedDate) }
+            }
+        }
+    }
+
     editingItem?.let { item ->
         if (item.visitParts.isNotEmpty()) {
             AlertDialog(
@@ -555,15 +576,15 @@ private fun SummaryChip(icon: androidx.compose.ui.graphics.vector.ImageVector, t
 }
 
 @Composable
-private fun StartingPlaceCard(place: StartingPlace?, move: TimelineItem) {
+private fun StartingPlaceCard(place: StartingPlace?, move: TimelineItem, onEdit: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val point = place?.let { it.lon to it.lat }
-        ?: move.polyline.firstOrNull() ?: move.snappedPolyline.firstOrNull()
-    val detail = place?.address?.takeIf { it.isNotBlank() }
+    val manual = move.placeName.isNotBlank()
+    val point = if (manual) move.routeStart() else place?.let { it.lon to it.lat } ?: move.routeStart()
+    val detail = (if (manual) move.placeAddress else place?.address)?.takeIf { it.isNotBlank() }
         ?: point?.let { (lon, lat) -> String.format(java.util.Locale.ROOT, "%.4f, %.4f", lat, lon) }
         ?: "Location unavailable"
-    val category = place?.category.orEmpty()
-    Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
+    val category = if (manual) move.placeCategory else place?.category.orEmpty()
+    Surface(onClick = onEdit, shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -577,7 +598,7 @@ private fun StartingPlaceCard(place: StartingPlace?, move: TimelineItem) {
             )
             Column(Modifier.weight(1f)) {
                 Text(
-                    place?.name.orEmpty().ifBlank { "Starting point" },
+                    move.placeName.ifBlank { place?.name.orEmpty().ifBlank { "Starting point" } },
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -585,13 +606,89 @@ private fun StartingPlaceCard(place: StartingPlace?, move: TimelineItem) {
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (place?.previousDay == true) "Last place from previous day" else "Start of route",
+                    if (!manual && place?.previousDay == true) "Last place from previous day" else "Start of route",
                     style = MaterialTheme.typography.labelMedium,
                     color = cs.primary,
                 )
             }
+            Icon(Icons.Rounded.Edit, "Edit starting place", tint = cs.primary)
         }
     }
+}
+
+@Composable
+private fun EditStartingPlace(
+    move: TimelineItem,
+    origin: StartingPlace?,
+    settings: KudaSettings,
+    onClose: () -> Unit,
+    onSaved: (TimelineItem) -> Unit,
+) {
+    val api = remember(settings.serverUrl, settings.authToken) { KudaApiClient(settings.serverUrl, settings.authToken) }
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(move.placeName.ifBlank { origin?.name.orEmpty() }) }
+    var selected by remember { mutableStateOf<Place?>(null) }
+    var places by remember { mutableStateOf(emptyList<Pair<Place, Double>>()) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(api, move.id) {
+        api.listPlaces().onSuccess { places = move.knownStarts(it) }
+            .onFailure { error = "Couldn’t load places. You can still enter a name." }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!saving) onClose() },
+        title = { Text("Edit starting place") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; selected = null },
+                    singleLine = true,
+                    enabled = !saving,
+                    label = { Text("Place name") },
+                    shape = RoundedCornerShape(18.dp),
+                )
+                Text("Only changes the start of this trip.", style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(vertical = 10.dp))
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                val choices = places.sortedByDescending { name.isNotBlank() && it.first.name.contains(name.trim(), true) }
+                choices.take(5).forEach { (place, distance) ->
+                    TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !saving,
+                        onClick = { name = place.name; selected = place },
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(place.name)
+                            if (place.address.isNotBlank()) Text(place.address, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (selected == place) Icon(Icons.Rounded.Check, "Selected")
+                        else if (distance.isFinite()) Text(FormatUtils.formatDistance(distance, settings.imperialUnits))
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = onClose) { Text("Cancel") } },
+        confirmButton = {
+            Button(enabled = !saving && name.isNotBlank(), onClick = {
+                saving = true
+                val match = selected ?: places.firstOrNull { it.first.name.equals(name.trim(), true) }?.first
+                val patch = JSONObject().put("user_confirmed", true)
+                if (match != null) {
+                    patch.put("place_id", match.id)
+                } else {
+                    patch.put("place_name", name.trim()).put("place_address", "").put("place_category", "place")
+                }
+                scope.launch {
+                    api.updateTimelineItem(move.id, patch).onSuccess(onSaved).onFailure {
+                        saving = false
+                        error = "Couldn’t save the starting place. Try again."
+                    }
+                }
+            }) { Text("Save") }
+        },
+    )
 }
 
 @Composable

@@ -562,23 +562,77 @@ func (s *Store) startingPlace(move TimelineItem, yesterdayMs int64) (*StartingPl
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	// A movement's lat/lon is its midpoint. Only the path identifies its start.
+	var origin *StartingPlace
+	for _, line := range [][][]float64{move.Polyline, move.SnappedPolyline} {
+		if len(line) > 0 && len(line[0]) >= 2 && validLatLon(line[0][1], line[0][0]) {
+			origin = &StartingPlace{Lat: line[0][1], Lon: line[0][0]}
+			break
+		}
+	}
+	if move.PlaceName != "" {
+		if move.PlaceID != nil {
+			if saved, err := s.GetPlace(*move.PlaceID); err == nil && saved != nil {
+				origin = &StartingPlace{Lat: saved.Lat, Lon: saved.Lon}
+			}
+		}
+		if origin == nil {
+			// The name is still on the move. Do not invent coordinates.
+			return nil, nil
+		}
+		origin.Name, origin.Address, origin.Category = move.PlaceName, move.PlaceAddress, move.PlaceCategory
+		return origin, nil
+	}
+	if origin != nil {
+		matched, err := s.nearestKnownStart(origin.Lat, origin.Lon)
+		if err != nil {
+			return nil, err
+		}
+		if matched != nil {
+			return matched, nil
+		}
+	}
 	if kind == "visit" {
 		previous.PreviousDay = true
 		return &previous, nil
 	}
-
-	// A movement's lat/lon is its midpoint. Only the path identifies its start.
-	for _, line := range [][][]float64{move.Polyline, move.SnappedPolyline} {
-		if len(line) == 0 || len(line[0]) < 2 || !validLatLon(line[0][1], line[0][0]) {
-			continue
-		}
-		origin := &StartingPlace{Lat: line[0][1], Lon: line[0][0]}
+	if origin != nil {
 		if place, _, err := s.FindMatchingPlace(origin.Lat, origin.Lon, 40); err == nil && place != nil {
 			origin.Name, origin.Address, origin.Category = place.Name, place.Address, place.Category
 		}
-		return origin, nil
 	}
-	return nil, nil
+	return origin, nil
+}
+
+// A first GPS fix may already be down the street. Consider saved places
+// and real visits, excluding unrelated suggestions in the POI cache.
+func (s *Store) nearestKnownStart(lat, lon float64) (*StartingPlace, error) {
+	const radius = 250.0
+	delta := radius / 110000.0
+	rows, err := s.db.Query(`
+		SELECT name, address, category, lat, lon FROM places
+		WHERE is_custom = 1 AND lat BETWEEN ?1 AND ?2
+		UNION ALL
+		SELECT place_name, place_address, place_category, lat, lon FROM timeline_items
+		WHERE kind = 'visit' AND (user_confirmed = 1 OR place_id IS NOT NULL) AND place_name != '' AND lat BETWEEN ?1 AND ?2
+	`, lat-delta, lat+delta)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var best *StartingPlace
+	bestDistance := radius
+	for rows.Next() {
+		var candidate StartingPlace
+		if err := rows.Scan(&candidate.Name, &candidate.Address, &candidate.Category, &candidate.Lat, &candidate.Lon); err != nil {
+			return nil, err
+		}
+		d := haversineMeters(lat, lon, candidate.Lat, candidate.Lon)
+		if d <= radius && (best == nil || d < bestDistance) {
+			best, bestDistance = &candidate, d
+		}
+	}
+	return best, rows.Err()
 }
 
 func (s *Store) loadCandidatesForItems(itemIDs []int64) (map[int64][]PlaceCandidate, error) {
@@ -742,6 +796,9 @@ func (s *Store) UpdateTimelineItem(id int64, patch TimelineItemPatch) (*Timeline
 		}
 	}
 	if patch.PlaceName != nil {
+		if it.Kind == "move" && patch.PlaceID == nil {
+			it.PlaceID = nil
+		}
 		it.PlaceName = strings.TrimSpace(*patch.PlaceName)
 		it.PlaceConfidence = 1.0
 	}

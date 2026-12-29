@@ -509,3 +509,55 @@ func TestDayStartingPlace(t *testing.T) {
 		})
 	}
 }
+
+func TestStartingPlaceMatchesNearbyAndRemembersCorrection(t *testing.T) {
+	st := openTestStore(t)
+	base := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC).UnixMilli()
+	for _, p := range []Place{
+		{Name: "Park", Lat: 1.002, Lon: 2},
+		{Name: "Home", Lat: 1.001, Lon: 2},
+	} {
+		if _, err := st.UpsertCustomPlace(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := st.db.Exec(`
+		INSERT INTO timeline_items(kind, start_ms, end_ms, day_key, place_name, lat, lon, polyline_json)
+		VALUES ('visit', ?, ?, '2026-12-21', 'Hotel', 4, 5, '[]'),
+		       ('move', ?, ?, '2026-12-22', '', 4, 5, '[[2,1],[5,4]]')
+	`, base-20000, base-10000, base+10000, base+20000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) TimelineItem {
+		t.Helper()
+		day, err := st.GetDayTimeline("2026-12-22", 0)
+		if err != nil || day.StartingPlace == nil || day.StartingPlace.Name != want {
+			t.Fatalf("expected %s, got %+v (%v)", want, day, err)
+		}
+		if len(day.Items) != 1 || day.Summary.VisitCount != 0 || day.Items[0].StartMs != base+10000 || day.Items[0].EndMs != base+20000 {
+			t.Fatalf("unexpected trip changes: %+v", day)
+		}
+		return day.Items[0]
+	}
+	move := check("Home")
+	park, err := st.ListPlaces(true, "Park", 1)
+	if err != nil || len(park) != 1 {
+		t.Fatalf("missing Park: %v", err)
+	}
+	if _, err := st.UpdateTimelineItem(move.ID, TimelineItemPatch{PlaceID: &park[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	check("Park")
+	name := "Friend’s house"
+	if _, err := st.UpdateTimelineItem(move.ID, TimelineItemPatch{PlaceName: &name}); err != nil {
+		t.Fatal(err)
+	}
+	if check(name).PlaceID != nil {
+		t.Fatal("manual name still linked to Park")
+	}
+	previous, err := st.GetDayTimeline("2026-12-21", 0)
+	if err != nil || len(previous.Items) != 1 || previous.Items[0].PlaceName != "Hotel" {
+		t.Fatalf("previous visit changed: %+v (%v)", previous, err)
+	}
+}

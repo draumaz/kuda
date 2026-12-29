@@ -1,6 +1,6 @@
 import { collapseVisits } from './collapseVisits';
 import { api, getToken, setToken, type CalendarResponse, type DayTimelineResponse } from './api';
-import { openImportModal, openPlacesModal, openSettingsModal } from './components/Modals';
+import { openStartingPlaceModal, openImportModal, openPlacesModal, openSettingsModal } from './components/Modals';
 import { renderPlaceEditor } from './components/PlaceEditor';
 import {
   addDays,
@@ -330,18 +330,22 @@ async function loadCalendar(month: string): Promise<void> {
 function renderStartingPlace(day: DayTimelineResponse | null): string {
   const move = day?.items[0];
   if (!day || move?.kind !== 'move') return '';
-  const place = day.starting_place;
-  const point = place ? [place.lon, place.lat] : move.polyline?.[0] ?? move.snapped_polyline?.[0];
+  const place = move.place_name ? {
+    name: move.place_name, address: move.place_address, category: move.place_category,
+    previous_day: false,
+  } : day.starting_place;
+  const point = place && "lon" in place ? [place.lon, place.lat] : move.polyline?.[0] ?? move.snapped_polyline?.[0];
   const detail = place?.address || (point ? `${point[1].toFixed(4)}, ${point[0].toFixed(4)}` : 'Location unavailable');
   return `
-    <div class="starting-place">
+    <button class="visit-card starting-place" aria-label="Edit starting place">
       <span class="badge-circle"><span class="ms">${categoryIcon(place?.category)}</span></span>
       <div class="visit-content">
         <div class="visit-title"><strong>${escapeHtml(place?.name || 'Starting point')}</strong></div>
         <div class="visit-addr">${escapeHtml(detail)}</div>
         <div class="visit-time">${place?.previous_day ? 'Last place from previous day' : 'Start of route'}</div>
       </div>
-    </div>
+      <span class="ms">edit</span>
+    </button>
   `;
 }
 
@@ -424,6 +428,14 @@ function renderSidebar(): void {
     </div>
   `;
 
+  sidebarEl.querySelector('.starting-place')?.addEventListener('click', () => {
+    if (!modalRoot || !day) return;
+    clearModals();
+    openStartingPlaceModal(modalRoot, items[0], day.starting_place?.name, clearModals, () => {
+      clearModals();
+      void loadDay(state.selectedDate, false);
+    });
+  });
   sidebarEl.querySelector('[data-today]')?.addEventListener('click', () => void loadDay(todayIso(), true));
   sidebarEl.querySelector('[data-prev]')?.addEventListener('click', () => void loadDay(addDays(state.selectedDate, -1), true));
   sidebarEl.querySelector('[data-next]')?.addEventListener('click', () => void loadDay(addDays(state.selectedDate, 1), true));
