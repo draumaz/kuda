@@ -15,6 +15,10 @@ fun signingValue(prop: String, env: String): String? =
 
 val hasCustomSigning = signingValue("storeFile", "KUDA_STORE_FILE") != null
 
+// GitHub releases are compressed and universal. Local installs can target one ABI.
+val releaseAbi = providers.gradleProperty("kuda.abi").orNull
+val compressApk = providers.gradleProperty("kuda.compressApk").orNull?.toBooleanStrict() ?: true
+
 android {
     namespace = "xyz.draumaz.kuda"
     compileSdk {
@@ -43,6 +47,10 @@ android {
 
     buildTypes {
         release {
+            releaseAbi?.let { abi ->
+                require(abi in setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")) { "Unsupported kuda.abi: $abi" }
+                ndk.abiFilters.add(abi)
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -82,6 +90,16 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(compressApk)
+        variant.packaging.dex.useLegacyPackaging.set(compressApk)
+        variant.outputs.forEach { output ->
+            output.outputFileName.set(output.versionName.map { version -> "kuda-$version-release.apk" })
         }
     }
 }
